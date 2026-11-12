@@ -2,10 +2,13 @@
 ^hpc$
 ^config$
 ^notebooks$
-^python$
+^python/tests$
+^python/README\.md$
+^python/pyproject\.toml$
+^inst/python$
+__pycache__
 ^README\.md$
 ^.*\.Rproj$
 ^\.Rproj\.user$
 ^\.gitignore$
 ^nul$
-^PORT-REPORT\.md$

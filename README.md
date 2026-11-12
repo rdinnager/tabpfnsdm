@@ -42,7 +42,10 @@ The outcome is a two-level factor; the presence level is found by name (`present
 `yes`, `1`, `TRUE`) or given with `set_engine("tabpfnsdm", presence_level = ...)`.
 `compare_models()` fits the paper's joint mixed model to per-species scores of many models.
 
-TabPFN runs through the Python package in `python/tabpfnsdm`. Python's PyTorch and the R
+TabPFN runs through the Python package in `python/tabpfnsdm`. Installing the R package (from
+GitHub or a source tarball) copies it into the installed package through `./configure`, so
+nothing else needs installing beyond Python with `tabpfn`; it can also be pip-installed on its own
+from `python/`. Python's PyTorch and the R
 `torch` package (used by the MLP comparator) cannot be loaded in the same R session on
 Windows; run them in separate sessions.
 

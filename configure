@@ -1,0 +1,17 @@
+#!/bin/sh
+# Ship the Python side with the installed R package.
+#
+# The Python package lives once, in python/tabpfnsdm (pip-installable). R installs only what
+# is in inst/, so before installation this copies it to inst/python/tabpfnsdm, where
+# tabpfnsdm_python_path() finds it through system.file("python", package = "tabpfnsdm").
+# R has no hook in R CMD build, so the copy happens here, at install time; inst/python is
+# generated, never edited and never committed.
+if [ -f python/tabpfnsdm/__init__.py ]; then
+  rm -rf inst/python
+  mkdir -p inst/python/tabpfnsdm
+  cp python/tabpfnsdm/*.py inst/python/tabpfnsdm/
+  echo "tabpfnsdm: copied python/tabpfnsdm into inst/python"
+else
+  echo "tabpfnsdm: python/tabpfnsdm not found; installing without the Python code" >&2
+fi
+exit 0

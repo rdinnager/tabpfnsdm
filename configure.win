@@ -1,0 +1,3 @@
+#!/bin/sh
+# Windows: the same copy as ./configure (R runs this under Rtools' sh).
+sh ./configure
