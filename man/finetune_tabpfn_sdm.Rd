@@ -21,7 +21,7 @@ finetune_tabpfn_sdm(
   augment = TRUE,
   device = "auto",
   seed = 32639L,
-  model_seed = 12345L,
+  model_seed = 32639L,
   max_steps = NULL
 )
 }
@@ -30,7 +30,9 @@ finetune_tabpfn_sdm(
 of presence and background rows with an \code{occ} column, as in \code{\link[=fit_tabpfn_sdm]{fit_tabpfn_sdm()}}), \code{test}
 (survey sites, same predictors, with \code{occ}), optionally \code{train_xy} and \code{test_xy}
 (longitude and latitude, row-aligned; needed for \code{block_cv} and spatial blanking) and
-optionally \code{source} (the dataset it belongs to; default \code{"all"}).}
+optionally \code{source} (the dataset it belongs to; default \code{"all"}). Give \code{train_xy}
+(coordinates of every presence and background row) for every species: without it the
+spatial-blanking augmentation cannot run, and a warning says so.}
 
 \item{output}{Path of the weights file to write (\code{.pt}).}
 
@@ -52,7 +54,8 @@ optionally \code{source} (the dataset it belongs to; default \code{"all"}).}
 
 \item{seed}{Seed for the data draws.}
 
-\item{model_seed}{Seed for torch and TabPFN (the original runs' 12345).}
+\item{model_seed}{Seed for torch and TabPFN. 32639, the paper's seed (the revision's runs
+used 12345 here; changed for the rerun, Russell 2026-11-12).}
 
 \item{max_steps}{Stop after this many optimizer steps (for smoke tests); \code{NULL} runs all epochs.}
 }
@@ -75,8 +78,10 @@ of 2.83e-6; linear warm-up from 1/25 of the peak over the first 5\% of optimizer
 then cosine decay to 1/25,000 of the peak, over all \code{epochs} (40);
 \item cross-entropy over the query sites, mean-reduced per task, gradients accumulated over
 \code{grad_accum} tasks;
-\item each epoch, every task's context is augmented (predictor dropout, jitter, prevalence
-resampling, row subsampling, and spatial blanking where coordinates are given), then the
+\item each epoch, every task's context is augmented: predictor dropout, injected noise
+predictors (drawn for the query too, so they reach the model), prevalence resampling,
+jitter, spatial blanking of contiguous blocks (which needs \code{train_xy}), and row
+subsampling; then the
 context and the query are each balanced (all presences, as many absences) and capped at
 1,500 rows;
 \item sources are weighted to about \code{target_per_source} tasks per epoch by duplicating species

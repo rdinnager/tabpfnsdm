@@ -12,8 +12,10 @@
 #'   then cosine decay to 1/25,000 of the peak, over all `epochs` (40);
 #' * cross-entropy over the query sites, mean-reduced per task, gradients accumulated over
 #'   `grad_accum` tasks;
-#' * each epoch, every task's context is augmented (predictor dropout, jitter, prevalence
-#'   resampling, row subsampling, and spatial blanking where coordinates are given), then the
+#' * each epoch, every task's context is augmented: predictor dropout, injected noise
+#'   predictors (drawn for the query too, so they reach the model), prevalence resampling,
+#'   jitter, spatial blanking of contiguous blocks (which needs `train_xy`), and row
+#'   subsampling; then the
 #'   context and the query are each balanced (all presences, as many absences) and capped at
 #'   1,500 rows;
 #' * sources are weighted to about `target_per_source` tasks per epoch by duplicating species
@@ -35,7 +37,9 @@
 #'   of presence and background rows with an `occ` column, as in [fit_tabpfn_sdm()]), `test`
 #'   (survey sites, same predictors, with `occ`), optionally `train_xy` and `test_xy`
 #'   (longitude and latitude, row-aligned; needed for `block_cv` and spatial blanking) and
-#'   optionally `source` (the dataset it belongs to; default `"all"`).
+#'   optionally `source` (the dataset it belongs to; default `"all"`). Give `train_xy`
+#'   (coordinates of every presence and background row) for every species: without it the
+#'   spatial-blanking augmentation cannot run, and a warning says so.
 #' @param output Path of the weights file to write (`.pt`).
 #' @param checkpoint Base TabPFN checkpoint; never `"auto"`.
 #' @param epochs,lr,grad_accum,warmup_pct,weight_decay Optimisation settings (see above).
@@ -46,7 +50,8 @@
 #' @param augment Augment the context each epoch.
 #' @param device `"auto"`, `"cuda"` or `"cpu"`.
 #' @param seed Seed for the data draws.
-#' @param model_seed Seed for torch and TabPFN (the original runs' 12345).
+#' @param model_seed Seed for torch and TabPFN. 32639, the paper's seed (the revision's runs
+#'   used 12345 here; changed for the rerun, Russell 2026-11-12).
 #' @param max_steps Stop after this many optimizer steps (for smoke tests); `NULL` runs all epochs.
 #' @return The path to the weights file, invisibly, with the per-epoch history (epoch, mean
 #'   training loss, tasks, optimizer steps, learning rate, seconds) as attribute `history`.
@@ -64,12 +69,17 @@ finetune_tabpfn_sdm <- function(species, output, checkpoint = "v3_default", epoc
                                 lr = 1e-6, grad_accum = 8L, warmup_pct = 0.05, weight_decay = 0.01,
                                 max_context = 1500L, max_query = 1500L, target_per_source = 2270L,
                                 cap_sources = FALSE, block_cv = FALSE, augment = TRUE,
-                                device = "auto", seed = 32639L, model_seed = 12345L,
+                                device = "auto", seed = 32639L, model_seed = 32639L,
                                 max_steps = NULL) {
   checkpoint <- .check_checkpoint(checkpoint)
   device <- match.arg(device, c("auto", "cuda", "cpu"))
   if (!is.character(output) || length(output) != 1L) stop("`output` must be one file path.", call. = FALSE)
   tasks <- .sdm_tasks(species, need_xy = block_cv)
+  no_xy <- vapply(tasks, \(t) is.null(t$train_xy), logical(1))
+  if (isTRUE(augment) && any(no_xy)) {
+    warning(sprintf("%d of %d species have no `train_xy`; spatial blanking cannot run on them.",
+                    sum(no_xy), length(no_xy)), call. = FALSE)
+  }
   cfg <- list(checkpoint = checkpoint, epochs = as.integer(epochs), lr = as.numeric(lr),
               grad_accum = as.integer(grad_accum), warmup_pct = as.numeric(warmup_pct),
               weight_decay = as.numeric(weight_decay), max_context = as.integer(max_context),
@@ -86,7 +96,7 @@ finetune_tabpfn_sdm <- function(species, output, checkpoint = "v3_default", epoc
 #' Write species as task files for the command-line interface
 #'
 #' Writes one `.npz` file per species (predictor matrices, labels, feature names, source and
-#' species, and coordinates when given) for `python -m tabpfnsdm finetune` and
+#' species, and the coordinates `train_xy` / `test_xy`) for `python -m tabpfnsdm finetune` and
 #' `python -m tabpfnsdm score`, e.g. on a cluster where R is not wanted in the job. Factors
 #' are written as 0-based codes of their training levels.
 #'
@@ -96,6 +106,11 @@ finetune_tabpfn_sdm <- function(species, output, checkpoint = "v3_default", epoc
 #' @export
 write_sdm_tasks <- function(species, dir) {
   tasks <- .sdm_tasks(species, need_xy = FALSE)
+  no_xy <- vapply(tasks, \(t) is.null(t$train_xy), logical(1))
+  if (any(no_xy)) {
+    warning(sprintf("%d of %d species have no `train_xy`; finetuning cannot blank spatial blocks for them.",
+                    sum(no_xy), length(no_xy)), call. = FALSE)
+  }
   py <- .tabpfn_py()
   paths <- vapply(tasks, function(t) {
     py_task <- do.call(py$make_task, .py_task_args(t))

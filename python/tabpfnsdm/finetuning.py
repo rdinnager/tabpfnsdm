@@ -14,6 +14,10 @@ scripts/run_e4_combined.R and python/finetune_tabpfn_iterative.py):
   each balanced and capped at 1,500 rows; context augmented each epoch;
 * the training model is TabPFN with 2 estimators in batched fit mode;
 * the final epoch's weights are kept; nothing is selected by validation.
+
+Changed from the paper's runs on purpose (Russell, 2026-11-12, for the rerun): noise predictors
+reach the query as well as the context, spatial blanking runs wherever context coordinates are
+given (the runs' real tasks carried none), and the model seed is 32639, not 12345.
 """
 
 from __future__ import annotations
@@ -51,7 +55,7 @@ class FinetuneConfig:
     block_cv: bool = False             # train on one block-CV fold per task, fresh each epoch
     n_estimators_train: int = 2
     seed: int = 32639                  # data draws
-    model_seed: int = 12345            # torch / TabPFN seed (config$seed of the original)
+    model_seed: int = 32639            # torch / TabPFN seed (the paper's runs used 12345)
     device: str = "auto"
     max_steps: int | None = None       # stop after this many optimizer steps (smoke tests)
     save_every_epoch: bool = False
@@ -75,7 +79,7 @@ def _set_seeds(seed):
     torch.manual_seed(seed)
 
 
-def training_classifier(checkpoint, device, n_estimators=2, seed=12345):
+def training_classifier(checkpoint, device, n_estimators=2, seed=32639):
     """The TabPFN classifier whose single model is trained (batched fit mode)."""
     import torch
     from tabpfn import TabPFNClassifier
@@ -177,6 +181,11 @@ def finetune(tasks, output, config=None, log=print):
     model.train()
 
     slots, by_src = epoch_slots(tasks, cfg.target_per_source, cfg.cap_sources)
+    if cfg.augment and cfg.augment_args.get("p_blank", 0.25) > 0:
+        n_no = sum(t.train_xy is None for t in tasks)
+        if n_no:
+            log(f"[finetune] WARNING: {n_no} of {len(tasks)} species have no context coordinates "
+                f"(train_xy); spatial blanking cannot run on them")
     log(f"[finetune] {len(tasks)} species in {len(by_src)} sources -> {len(slots)} tasks/epoch; "
         f"{cfg.epochs} epochs; base {cfg.checkpoint}; device {device}")
     # Activation checkpointing (recomputing layers in the backward pass) saves GPU memory and

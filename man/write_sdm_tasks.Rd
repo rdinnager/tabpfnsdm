@@ -11,7 +11,9 @@ write_sdm_tasks(species, dir)
 of presence and background rows with an \code{occ} column, as in \code{\link[=fit_tabpfn_sdm]{fit_tabpfn_sdm()}}), \code{test}
 (survey sites, same predictors, with \code{occ}), optionally \code{train_xy} and \code{test_xy}
 (longitude and latitude, row-aligned; needed for \code{block_cv} and spatial blanking) and
-optionally \code{source} (the dataset it belongs to; default \code{"all"}).}
+optionally \code{source} (the dataset it belongs to; default \code{"all"}). Give \code{train_xy}
+(coordinates of every presence and background row) for every species: without it the
+spatial-blanking augmentation cannot run, and a warning says so.}
 
 \item{dir}{Directory to write into (created if needed).}
 }
@@ -20,7 +22,7 @@ The paths written, invisibly.
 }
 \description{
 Writes one \code{.npz} file per species (predictor matrices, labels, feature names, source and
-species, and coordinates when given) for \verb{python -m tabpfnsdm finetune} and
+species, and the coordinates \code{train_xy} / \code{test_xy}) for \verb{python -m tabpfnsdm finetune} and
 \verb{python -m tabpfnsdm score}, e.g. on a cluster where R is not wanted in the job. Factors
 are written as 0-based codes of their training levels.
 }

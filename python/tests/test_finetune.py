@@ -58,14 +58,46 @@ def test_balanced_rows_cap_and_balance():
     assert len(idx) == 60
 
 
-def test_augmentation_keeps_both_classes_and_drops_noise_from_query():
+def test_augmentation_keeps_both_classes_and_aligned_columns():
     ts = toy_tasks()
     for s in range(50):
         d = T.build_task_dataset(ts[0], np.random.default_rng(s), augment=True)
         assert d is not None
         assert set(d["y_train"]) == {0, 1} and set(d["y_test"]) == {0, 1}
-        assert d["X_train"].shape[1] == d["X_test"].shape[1] >= 2
-        assert d["X_train"].shape[1] <= 5          # injected noise never survives to the model
+        assert d["X_train"].shape[1] == d["X_test"].shape[1] == len(d["features"]) >= 2
+
+
+ONLY = dict(p_var_drop=0, p_noise_var=0, p_prevalence=0, p_jitter=0, p_blank=0, p_subsample=0)
+
+
+def test_noise_predictors_reach_context_and_query():
+    t = toy_tasks()[0]
+    d = T.build_task_dataset(t, np.random.default_rng(4), augment=True,
+                             augment_args={**ONLY, "p_noise_var": 1})
+    noise = [j for j, f in enumerate(d["features"]) if f.startswith("noise")]
+    assert noise and d["X_train"].shape[1] == d["X_test"].shape[1] == 5 + len(noise)
+    for j in noise:
+        c, q = d["X_train"][:, j], d["X_test"][:, j]
+        assert np.std(c) > 0.5 and np.std(q) > 0.5          # N(0, 1) on both sides
+        # independent of the labels: no real difference between the classes
+        assert abs(q[d["y_test"] == 1].mean() - q[d["y_test"] == 0].mean()) < 0.6
+    # the real predictors are the task's own values, in the same columns
+    assert set(d["features"][:5]) == set(t.features)
+
+
+def test_blanking_removes_whole_contiguous_blocks():
+    t = toy_tasks()[0]
+    info = {}
+    X, y, f, xy = T.augment_context(t.X_train, t.y_train, t.features, np.random.default_rng(2),
+                                    xy=t.train_xy, info=info, **{**ONLY, "p_blank": 1})
+    b = info["blank"]
+    assert b["rows_out"] < b["rows_in"] and len(X) == b["rows_out"]
+    bs = b["block_size"]
+    blk = np.array([f"{a} {c}" for a, c in zip(np.floor(t.train_xy[:, 0] / bs), np.floor(t.train_xy[:, 1] / bs))])
+    removed = np.array([k in b["dropped"] for k in blk])
+    assert removed.sum() == len(t.X_train) - len(X)          # exactly the rows of the dropped blocks
+    kept_xy = {tuple(r) for r in np.round(xy, 9)}
+    assert not any(tuple(r) in kept_xy for r in np.round(t.train_xy[removed], 9))
 
 
 def test_blanking_only_with_coordinates():

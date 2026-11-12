@@ -37,6 +37,60 @@ test_that("bad input is refused before any Python", {
   expect_error(fit_tabpfn_sdm(corpus$species$sp1$train, weights = "no/such/file.pt"), "existing finetuned")
 })
 
+test_that("missing coordinates are flagged, since blanking needs them", {
+  local_mocked_bindings(.finetune_bridge = function(...) data.frame(epoch = 1L))
+  nocoords <- lapply(corpus$species, \(s) s[c("train", "test")])
+  expect_warning(finetune_tabpfn_sdm(nocoords, "w.pt"), "3 of 3 species have no `train_xy`")
+  expect_no_warning(finetune_tabpfn_sdm(corpus$species, "w.pt"))
+  expect_equal(formals(finetune_tabpfn_sdm)$model_seed, 32639L)
+})
+
+## Each augmentation acting on real tasks built from simulate_sdm_corpus(), through the same
+## R-to-Python task conversion finetuning uses. Needs Python with numpy (not TabPFN); run in a
+## separate process like the other Python tests.
+test_that("noise predictors reach context and query, and blanking removes spatial blocks", {
+  skip_on_cran()
+  skip_if_not_installed("callr")
+  skip_if_not_installed("pkgload")
+  py <- Sys.getenv("TABPFNSDM_TEST_PYTHON")
+  skip_if(!nzchar(py) || !file.exists(py), "TABPFNSDM_TEST_PYTHON not set")
+  root <- normalizePath(test_path("..", ".."), winslash = "/", mustWork = FALSE)
+  skip_if(!file.exists(file.path(root, "python", "tabpfnsdm", "tasks.py")), "source tree not available")
+  res <- callr::r(function(root, py) {
+    Sys.setenv(RETICULATE_PYTHON = py)
+    pkgload::load_all(root, quiet = TRUE)
+    sp <- simulate_sdm_corpus()$species
+    tk <- .sdm_tasks(sp)
+    pyt <- .tabpfn_py()
+    T <- reticulate::import("tabpfnsdm.tasks")
+    np <- reticulate::import("numpy", convert = FALSE)
+    task <- do.call(pyt$make_task, .py_task_args(tk$sp1))
+    only <- list(p_var_drop = 0, p_noise_var = 0, p_prevalence = 0, p_jitter = 0, p_blank = 0, p_subsample = 0)
+    d <- T$build_task_dataset(task, np$random$default_rng(4L), augment = TRUE,
+                              augment_args = modifyList(only, list(p_noise_var = 1)))
+    info <- reticulate::py_dict(list(), list())
+    bl <- T$augment_context(task$X_train, task$y_train, task$features, np$random$default_rng(2L),
+                            xy = task$train_xy, info = info, p_var_drop = 0, p_noise_var = 0,
+                            p_prevalence = 0, p_jitter = 0, p_blank = 1, p_subsample = 0)
+    b <- reticulate::py_to_r(info)$blank
+    xy <- tk$sp1$train_xy
+    ## block labels as Python writes them: f"{a} {b}" of floats, e.g. "3.0 45.0"
+    blk <- sprintf("%.1f %.1f", floor(xy[, 1] / b$block_size), floor(xy[, 2] / b$block_size))
+    list(features = unlist(d$features), ctx = dim(d$X_train), qry = dim(d$X_test),
+         noise_sd_q = apply(d$X_test[, grepl("^noise", unlist(d$features)), drop = FALSE], 2, sd),
+         rows_in = b$rows_in, rows_out = b$rows_out, n_out = nrow(bl[[1]]),
+         removed_by_block = sum(blk %in% unlist(b$dropped)))
+  }, args = list(root = root, py = py), timeout = 600)
+  noise <- grepl("^noise", res$features)
+  expect_true(any(noise))
+  expect_equal(res$ctx[2], length(res$features))
+  expect_equal(res$qry[2], length(res$features))           # the noise columns are in the query too
+  expect_true(all(res$noise_sd_q > 0.5))
+  expect_lt(res$rows_out, res$rows_in)                      # blanking ran on a real task
+  expect_equal(res$n_out, res$rows_out)
+  expect_equal(res$removed_by_block, res$rows_in - res$rows_out)   # exactly the dropped blocks' rows
+})
+
 test_that("finetuned weights reach the TabPFN bridge", {
   local_mocked_bindings(.tabpfn_predict_proba = fake_tabpfn)
   w <- tempfile(fileext = ".pt")

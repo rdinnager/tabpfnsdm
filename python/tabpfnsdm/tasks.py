@@ -189,16 +189,26 @@ AUGMENT_DEFAULTS = dict(p_var_drop=0.35, p_noise_var=0.30, p_prevalence=0.35, p_
                         p_blank=0.25, jitter_sd=0.10, p_subsample=0.35)
 
 
-def augment_context(X, y, features, rng, xy=None, **p):
+def augment_context(X, y, features, rng, xy=None, n_query=None, info=None, **p):
     """The six context augmentations, each applied with its own probability.
 
     1 drop predictors (never below 3), 2 add 1-3 pure-noise predictors, 3 resample prevalence
     (keep 40-100% of presences, 50-100% of background), 4 jitter every predictor by 10% of its
-    SD, 5 blank contiguous spatial blocks (ONLY when the context has coordinates), 6 subsample
-    rows to a log-uniform 5-100% (at least 40 rows). Steps that would leave one class are
-    skipped. Returns (X, y, features, xy).
+    SD, 5 blank contiguous spatial blocks (when the context has coordinates), 6 subsample rows
+    to a log-uniform 5-100% (at least 40 rows). Steps that would leave one class are skipped.
+    Returns (X, y, features, xy).
+
+    Noise predictors are drawn from N(0, 1) for the context AND, given ``n_query``, for that
+    many query rows (``info["query_noise"]``), so they reach the model on both sides and it
+    learns to ignore an irrelevant predictor. They are independent of the labels, so nothing
+    leaks. (In the paper's runs the noise went into the context only and was dropped by the
+    shared-column step, so it never reached the model; fixed 2026-11-12, Russell.)
+
+    ``info``, if a dict, receives what was done: ``query_noise`` and, when blanking ran,
+    ``blank`` = dict(block_size, dropped, rows_in) for checking.
     """
     p = {**AUGMENT_DEFAULTS, **p}
+    info = {} if info is None else info
     X = X.copy()
     features = list(features)
     if len(features) < 3:
@@ -215,6 +225,8 @@ def augment_context(X, y, features, rng, xy=None, **p):
         kn = int(rng.integers(1, 4))
         X = np.column_stack([X] + [rng.standard_normal(len(X)) for _ in range(kn)])
         features += [f"noise{j + 1:02d}" for j in range(kn)]
+        if n_query is not None:
+            info["query_noise"] = rng.standard_normal((int(n_query), kn))
     # 3. prevalence resampling
     if rng.random() < p["p_prevalence"]:
         ip, ia = np.flatnonzero(y == 1), np.flatnonzero(y != 1)
@@ -240,6 +252,7 @@ def augment_context(X, y, features, rng, xy=None, **p):
                 dropb = set(rng.choice(ub, nb, replace=False).tolist())
                 keep = np.array([b not in dropb for b in blk])
                 if keep.sum() > 30 and len(np.unique(y[keep])) == 2:
+                    info["blank"] = dict(block_size=bs, dropped=sorted(dropb), rows_in=len(X), rows_out=int(keep.sum()))
                     X, y, xy = X[keep], y[keep], xy[keep]
     # 6. dataset-size subsampling
     if rng.random() < p["p_subsample"] and len(X) > 60:
@@ -287,15 +300,25 @@ def build_task_dataset(task, rng, augment=True, block_cv=False, max_context=1500
         Xtr, ytr, xy = Xtr[f["train"]], ytr[f["train"]], xy[f["train"]]
         Xte, yte = Xte[f["test"]], yte[f["test"]]
     feats = list(task.features)
+    aug = {}
     if augment:
-        Xtr, ytr, feats, xy = augment_context(Xtr, ytr, feats, rng, xy=xy, **(augment_args or {}))
-    # the query keeps only the context's surviving predictors (to_dataset())
-    keep = [task.features.index(f) for f in feats if f in task.features]
-    ctx_keep = [j for j, f in enumerate(feats) if f in task.features]
-    if len(keep) < 2:
+        Xtr, ytr, feats, xy = augment_context(Xtr, ytr, feats, rng, xy=xy, n_query=len(Xte),
+                                              info=aug, **(augment_args or {}))
+    # The query gets the context's columns, in the same order: the surviving real predictors
+    # and the noise predictors drawn for it (to_dataset()'s shared-column step, which in the
+    # paper's runs removed the noise because the query had none).
+    qn = aug.get("query_noise")
+    cols = []
+    for f in feats:
+        if f in task.features:
+            cols.append(Xte[:, task.features.index(f)])
+        elif qn is not None and f.startswith("noise"):
+            cols.append(qn[:, int(f[5:]) - 1])
+        else:
+            raise ValueError(f"{task.key}: no query values for predictor {f!r}")
+    if sum(f in task.features for f in feats) < 2:
         return None
-    Xtr = Xtr[:, ctx_keep]
-    Xte = Xte[:, keep]
+    Xte = np.column_stack(cols)
     if len(np.unique(ytr)) < 2 or len(np.unique(yte)) < 2:
         return None
     ci = balanced_rows(ytr, max_context, rng)
@@ -305,7 +328,7 @@ def build_task_dataset(task, rng, augment=True, block_cv=False, max_context=1500
     if len(Xc) < 2 or not any(len(np.unique(c[~np.isnan(c)])) > 1 for c in Xc.T):
         return None
     return dict(X_train=Xc.astype(np.float32), y_train=ytr[ci], X_test=Xte[qi].astype(np.float32),
-                y_test=yte[qi], key=task.key)
+                y_test=yte[qi], key=task.key, features=feats, augmentation=aug)
 
 
 def build_epoch(tasks, slots, by_src, epoch, seed, augment=True, block_cv=False,
