@@ -1,0 +1,74 @@
+## Simulated per-species scores with corpus, species and corpus-by-model effects, and a known
+## difference of +0.02 for "finetuned" and 0 for "rf" relative to "default".
+sim_scores <- function(seed = 11, n_corpus = 8, n_species = 25) {
+  withr::with_seed(seed, {
+    d <- expand.grid(corpus = paste0("c", seq_len(n_corpus)), sp = seq_len(n_species),
+                     model = c("default", "finetuned", "rf"), stringsAsFactors = FALSE)
+    d$species <- paste0(d$corpus, "_", d$sp)
+    ce <- setNames(rnorm(n_corpus, 0, 0.04), unique(d$corpus))
+    se <- setNames(rnorm(length(unique(d$species)), 0, 0.06), unique(d$species))
+    cm <- setNames(rnorm(n_corpus * 3, 0, 0.005), unique(paste(d$corpus, d$model)))
+    eff <- c(default = 0, finetuned = 0.02, rf = 0)
+    d$value <- 0.75 + ce[d$corpus] + se[d$species] + cm[paste(d$corpus, d$model)] +
+      eff[d$model] + rnorm(nrow(d), 0, 0.02)
+    d[, c("corpus", "species", "model", "value")]
+  })
+}
+
+test_that("the joint model recovers a known contrast", {
+  skip_if_not_installed("lme4")
+  res <- compare_models(sim_scores(), nsim = 200)
+  expect_s3_class(res, "sdm_comparison")
+  ft <- res[res$model == "finetuned" & !is.na(res$contrast), ]
+  expect_lt(abs(ft$diff - 0.02), 0.006)
+  expect_lt(ft$diff_lo, 0.02)
+  expect_gt(ft$diff_hi, 0.02)
+  expect_lt(ft$diff_p, 0.05)
+  rf <- res[res$model == "rf" & !is.na(res$contrast), ]
+  expect_true(rf$diff_lo < 0 && rf$diff_hi > 0)
+  expect_equal(res$n_species[res$model == "default"], 200L)
+  expect_equal(res$n_corpora[1], 8L)
+  expect_gte(ft$corpora_above_reference, 6L)
+  expect_equal(dim(attr(res, "boot")), c(200L, 3L))
+})
+
+test_that("extra contrasts use the same bootstrap draws", {
+  skip_if_not_installed("lme4")
+  res <- compare_models(sim_scores(), nsim = 100, contrasts = list(ft_vs_rf = c("finetuned", "rf")))
+  x <- res[res$contrast %in% "ft_vs_rf", ]
+  B <- attr(res, "boot")
+  expect_equal(x$diff_lo, unname(quantile(B[, "finetuned"] - B[, "rf"], 0.025)))
+  expect_equal(x$diff, x$mean - res$mean[res$model == "rf" & !is.na(res$contrast)])
+})
+
+test_that("only species scored by every model are kept, unless a model is optional", {
+  skip_if_not_installed("lme4")
+  d <- sim_scores()
+  drop <- d$model == "rf" & d$corpus == "c1"
+  d2 <- d[!drop, ]
+  res <- compare_models(d2, nsim = 20)
+  expect_equal(res$n_species[1], 175L)
+  res_opt <- compare_models(d2, nsim = 20, optional = "rf")
+  expect_equal(res_opt$n_species[res_opt$model == "default"], 200L)
+  expect_equal(res_opt$n_species[res_opt$model == "rf"], 175L)
+})
+
+test_that("the bootstrap is reproducible and leaves the caller's seed alone", {
+  skip_if_not_installed("lme4")
+  set.seed(9)
+  a <- runif(1)
+  set.seed(9)
+  r1 <- compare_models(sim_scores(), nsim = 30)
+  b <- runif(1)
+  r2 <- compare_models(sim_scores(), nsim = 30)
+  expect_identical(a, b)
+  expect_identical(attr(r1, "boot"), attr(r2, "boot"))
+})
+
+test_that("bad input is rejected clearly", {
+  skip_if_not_installed("lme4")
+  d <- sim_scores()
+  expect_error(compare_models(d[, -4]), "lacks columns")
+  expect_error(compare_models(d, reference = "maxnet"), "not in `scores`")
+  expect_error(compare_models(rbind(d, d[1, ])), "more than one value")
+})

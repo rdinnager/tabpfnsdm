@@ -1,0 +1,280 @@
+#' Fit the paper's classical comparators
+#'
+#' Fits random forest, MaxNet, a binomial GAM and a multilayer perceptron to one species'
+#' presence-background table with the settings of the paper's revision runs
+#' (`fit_family()` and the `run_*()` runners it calls). Each model is fitted under
+#' `set.seed(seed)`, as `fit_family()` does.
+#'
+#' * **`rf`**: `randomForest::randomForest(occ ~ .)` with 1,000 trees, each grown on a
+#'   stratified bootstrap of `n_presence` presences and `n_presence` background rows
+#'   (`sampsize = c(n_presence, n_presence)`, `replace = TRUE`), so presences and background
+#'   are balanced within every tree. Other settings are randomForest's defaults.
+#' * **`maxnet`**: `maxnet::maxnet()` with the default feature classes for the number of
+#'   presences (`maxnet.formula(classes = "default")`) and regularisation multiplier 1;
+#'   predictions on the cloglog scale.
+#' * **`gam`**: `mgcv::gam()`, binomial with logit link, REML, a thin-plate smooth per
+#'   numeric predictor (`s(x, k = k)`, with `k = min(max_k, max(3, n_unique - 1))` and
+#'   `max_k` 5 when there are more than 12 predictors, else 10) and factors as parametric
+#'   terms. Presences have weight 1 and background `n_presence / n_background`.
+#' * **`mlp`**: an R `torch` network with two hidden layers (width `w` and `w / 2`), batch
+#'   normalisation, ReLU and dropout 0.3, trained by Adam (learning rate 1e-3, weight decay
+#'   1e-4) on inverse-frequency class-weighted cross-entropy in mini-batches, for up to 200
+#'   epochs with early stopping (patience 20) on the ROC-AUC of a stratified 20% validation
+#'   split of the training rows. The width is chosen from `mlp_widths` by the same
+#'   validation ROC-AUC. Predictors are one-hot encoded and standardised on the 80% fitting
+#'   rows. The kept network is the one fitted on those 80%; it is not refitted on all rows.
+#'
+#' Rows with a missing predictor are dropped before fitting, as in the paper's runs
+#' (randomForest, maxnet and the MLP cannot take them); [predict.sdm_comparators()] returns
+#' `NA` for new rows with a missing predictor.
+#'
+#' The comparators need packages that are only suggested: randomForest, maxnet, mgcv, and
+#' torch with rsample for the MLP.
+#'
+#' @inheritParams fit_tabpfn_sdm
+#' @param models Which comparators to fit, any of `"rf"`, `"maxnet"`, `"gam"`, `"mlp"`.
+#' @param gam_max_k Upper bound on the GAM smooth basis size. `NULL` gives the paper's rule.
+#' @param mlp_widths Candidate MLP hidden widths; the paper's are 32, 64 and 128.
+#' @param mlp_device `"cpu"` or `"cuda"` for the MLP.
+#' @return An object of class `sdm_comparators`: a list of fitted models plus the
+#'   information needed to predict.
+#' @seealso [predict.sdm_comparators()], [fit_tabpfn_sdm()]
+#' @export
+#' @examples
+#' corpus <- simulate_sdm_corpus()
+#' sp <- corpus$species[[1]]
+#' if (requireNamespace("randomForest", quietly = TRUE) &&
+#'     requireNamespace("mgcv", quietly = TRUE)) {
+#'   fits <- fit_comparators(sp$train, models = c("rf", "gam"))
+#'   p <- predict(fits, sp$test)
+#'   head(p)
+#' }
+fit_comparators <- function(presences, background = NULL, predictors = NULL,
+                            models = c("rf", "maxnet", "gam", "mlp"), gam_max_k = NULL,
+                            mlp_widths = c(32L, 64L, 128L), mlp_device = "cpu", seed = 32639L,
+                            response = "occ") {
+  models <- unique(match.arg(models, c("rf", "maxnet", "gam", "mlp"), several.ok = TRUE))
+  tab <- .pb_table(presences, background, predictors, response)
+  ok <- stats::complete.cases(tab$x)
+  x <- tab$x[ok, , drop = FALSE]
+  y <- tab$y[ok]
+  if (length(unique(y)) < 2) stop("After dropping rows with missing predictors only one class is left.",
+                                  call. = FALSE)
+  need <- list(rf = "randomForest", maxnet = "maxnet", gam = "mgcv", mlp = c("torch", "rsample"))
+  for (m in models) for (p in need[[m]]) .need(p, m)
+
+  d <- data.frame(occ = factor(ifelse(y == 1L, "yes", "no"), levels = c("no", "yes")), x,
+                  check.names = FALSE)
+  fits <- lapply(stats::setNames(models, models), function(m) {
+    .with_seed(seed, switch(m,
+      rf = .fit_rf(d),
+      maxnet = .fit_maxnet(d),
+      gam = .fit_gam(d, max_k = gam_max_k),
+      mlp = .fit_mlp(d, widths = mlp_widths, device = mlp_device)
+    ))
+  })
+  structure(list(fits = fits, predictors = names(x),
+                 levels = lapply(x[vapply(x, is.factor, logical(1))], levels),
+                 n_presence = sum(y == 1L), n_background = sum(y == 0L),
+                 n_dropped_na = sum(!ok), seed = as.integer(seed)),
+            class = "sdm_comparators")
+}
+
+#' Predict with the classical comparators
+#'
+#' @param object An `sdm_comparators` fit from [fit_comparators()].
+#' @param newdata A data frame with the training predictors, or a `terra` SpatRaster.
+#' @param models Which fitted models to predict with (default all).
+#' @param ... Unused.
+#' @return For a data frame, a data frame with one column of predicted suitability per model
+#'   (`NA` where a predictor is missing): probabilities for rf, gam and mlp, the cloglog
+#'   output for maxnet. For a raster, a SpatRaster with one layer per model.
+#' @export
+predict.sdm_comparators <- function(object, newdata, models = names(object$fits), ...) {
+  models <- intersect(models, names(object$fits))
+  if (inherits(newdata, "SpatRaster")) {
+    layers <- lapply(models, \(m) .predict_raster(newdata, object$predictors,
+                                                  \(d) predict.sdm_comparators(object, d, m)[[m]]))
+    out <- terra::rast(layers)
+    names(out) <- models
+    return(out)
+  }
+  nd <- .align_newdata(newdata, object$predictors, object$levels)
+  ok <- stats::complete.cases(nd)
+  out <- lapply(stats::setNames(models, models), function(m) {
+    p <- rep(NA_real_, nrow(nd))
+    if (any(ok)) p[ok] <- .predict_one(m, object$fits[[m]], nd[ok, , drop = FALSE])
+    p
+  })
+  as.data.frame(out)
+}
+
+#' @export
+print.sdm_comparators <- function(x, ...) {
+  cat(sprintf("Classical comparators: %s\n", paste(names(x$fits), collapse = ", ")))
+  cat(sprintf("  %d presences, %d background, %d predictors; %d rows dropped for missing values\n",
+              x$n_presence, x$n_background, length(x$predictors), x$n_dropped_na))
+  invisible(x)
+}
+
+.need <- function(pkg, what) {
+  if (!requireNamespace(pkg, quietly = TRUE)) {
+    stop(sprintf("The %s comparator needs the '%s' package: install.packages(\"%s\").", what, pkg, pkg),
+         call. = FALSE)
+  }
+}
+
+.predict_one <- function(m, fit, nd) {
+  switch(m,
+    rf = as.numeric(stats::predict(fit, nd, type = "prob")[, "yes"]),
+    maxnet = as.numeric(stats::predict(fit, nd, type = "cloglog")[, 1]),
+    gam = as.numeric(stats::predict(fit, nd, type = "response")),
+    mlp = .predict_mlp(fit, nd)
+  )
+}
+
+## ---- random forest: run_RF_downsamp() -------------------------------------------------------
+.fit_rf <- function(d) {
+  n_pres <- sum(d$occ == "yes")
+  randomForest::randomForest(formula = occ ~ ., data = d, ntree = 1000,
+                             sampsize = c(no = n_pres, yes = n_pres), replace = TRUE)
+}
+
+## ---- MaxNet: run_maxnet() -------------------------------------------------------------------
+.fit_maxnet <- function(d) {
+  p <- as.numeric(d$occ == "yes")
+  x <- d[, setdiff(names(d), "occ"), drop = FALSE]
+  maxnet::maxnet(p = p, data = x, f = maxnet::maxnet.formula(p, x, classes = "default"), regmult = 1)
+}
+
+## ---- GAM: make_auto_gam_formula() + run_GAM() -------------------------------------------------
+
+#' The paper's automatic GAM formula
+#'
+#' A thin-plate smooth per numeric predictor and a parametric term per factor. The basis
+#' size is `min(max_k, max(3, n_unique - 1))`, with `max_k` 5 when there are more than 12
+#' predictors and 10 otherwise (`make_auto_gam_formula()` in the paper's code).
+#'
+#' @param data Training data frame including `occ`.
+#' @param max_k Upper bound on the basis size, or `NULL` for the rule above.
+#' @return A formula.
+#' @export
+#' @examples
+#' sdm_gam_formula(simulate_sdm_corpus()$species[[1]]$train)
+sdm_gam_formula <- function(data, max_k = NULL) {
+  x <- data[, setdiff(names(data), .id_cols), drop = FALSE]
+  if (is.null(max_k)) max_k <- if (ncol(x) > 12) 5L else 10L
+  terms <- vapply(names(x), function(v) {
+    col <- x[[v]]
+    if (is.factor(col) || is.character(col)) return(v)
+    k <- min(max_k, max(3, length(unique(col)) - 1))
+    sprintf("s(%s, k = %d)", v, k)
+  }, character(1))
+  stats::as.formula(paste("occ ~", paste(terms, collapse = " + ")), env = globalenv())
+}
+
+.fit_gam <- function(d, max_k = NULL) {
+  f <- sdm_gam_formula(d, max_k = max_k)
+  dd <- d
+  dd$occ <- as.numeric(d$occ == "yes")
+  n_pres <- sum(dd$occ == 1)
+  n_bg <- sum(dd$occ == 0)
+  dd$.wt <- ifelse(dd$occ == 1, 1, n_pres / n_bg)
+  mgcv::gam(formula = f, data = dd, family = stats::binomial(link = "logit"),
+            weights = .wt, method = "REML")
+}
+
+## ---- MLP: run_MLP() ---------------------------------------------------------------------------
+.mlp_design <- function(x, ref = NULL) {
+  mm <- stats::model.matrix(~ . - 1, data = x)
+  if (is.null(ref)) {
+    keep <- apply(mm, 2, \(v) stats::sd(v) > 0)
+    return(mm[, keep, drop = FALSE])
+  }
+  miss <- setdiff(ref, colnames(mm))
+  if (length(miss)) mm <- cbind(mm, matrix(0, nrow(mm), length(miss), dimnames = list(NULL, miss)))
+  mm[, ref, drop = FALSE]
+}
+
+.mlp_net <- function(n_in, width, p_drop = 0.3) {
+  torch::nn_sequential(
+    torch::nn_linear(n_in, width), torch::nn_batch_norm1d(width), torch::nn_relu(), torch::nn_dropout(p_drop),
+    torch::nn_linear(width, width %/% 2), torch::nn_batch_norm1d(width %/% 2), torch::nn_relu(),
+    torch::nn_dropout(p_drop), torch::nn_linear(width %/% 2, 2)
+  )
+}
+
+.mlp_train_one <- function(x_tr, y_tr, x_va, y_va, width, epochs = 200, patience = 20,
+                           lr = 1e-3, weight_decay = 1e-4, device = "cpu") {
+  torch::torch_manual_seed(32639)
+  net <- .mlp_net(ncol(x_tr), width)$to(device = device)
+  opt <- torch::optim_adam(net$parameters, lr = lr, weight_decay = weight_decay)
+  cnt <- c(sum(y_tr == 0), sum(y_tr == 1))
+  w <- torch::torch_tensor(as.numeric(sum(cnt) / (2 * pmax(cnt, 1))), dtype = torch::torch_float(),
+                           device = device)
+  lossfn <- torch::nn_cross_entropy_loss(weight = w)
+  xt <- torch::torch_tensor(x_tr, dtype = torch::torch_float(), device = device)
+  yt <- torch::torch_tensor(y_tr + 1L, dtype = torch::torch_long(), device = device)
+  xv <- torch::torch_tensor(x_va, dtype = torch::torch_float(), device = device)
+  n <- nrow(x_tr)
+  bs <- max(32L, min(256L, n %/% 4L))
+  best_auc <- -Inf
+  best_state <- NULL
+  since <- 0
+  for (ep in seq_len(epochs)) {
+    net$train()
+    perm <- sample.int(n)
+    for (st in seq(1, n, by = bs)) {
+      idx <- perm[st:min(st + bs - 1, n)]
+      if (length(idx) < 2) next
+      opt$zero_grad()
+      l <- lossfn(net(xt[idx, , drop = FALSE]), yt[idx])
+      l$backward()
+      opt$step()
+    }
+    net$eval()
+    pv <- torch::with_no_grad(as.numeric(torch::nnf_softmax(net(xv), dim = 2)[, 2]$to(device = "cpu")))
+    auc <- if (length(unique(y_va)) < 2) NA_real_ else .roc_auc(y_va, pv)
+    if (!is.na(auc) && auc > best_auc) {
+      best_auc <- auc
+      best_state <- lapply(net$state_dict(), \(t) t$clone())
+      since <- 0
+    } else {
+      since <- since + 1
+      if (since >= patience) break
+    }
+  }
+  if (!is.null(best_state)) net$load_state_dict(best_state)
+  net$eval()
+  list(net = net, val_auc = best_auc, width = width)
+}
+
+.fit_mlp <- function(d, widths = c(32L, 64L, 128L), device = "cpu") {
+  x_df <- d[, setdiff(names(d), "occ"), drop = FALSE]
+  x <- .mlp_design(x_df)
+  y <- as.integer(d$occ) - 1L
+  vs <- rsample::initial_split(data.frame(i = seq_along(y), y = factor(y)), prop = 0.8, strata = y)
+  i_tr <- rsample::training(vs)$i
+  i_va <- rsample::testing(vs)$i
+  if (length(unique(y[i_tr])) < 2 || length(unique(y[i_va])) < 2) {
+    stop("MLP: the validation split lacks one class.", call. = FALSE)
+  }
+  mu <- colMeans(x[i_tr, , drop = FALSE])
+  sdv <- apply(x[i_tr, , drop = FALSE], 2, stats::sd)
+  sdv[sdv == 0] <- 1
+  z <- function(m) sweep(sweep(m, 2, mu, "-"), 2, sdv, "/")
+  try(torch::torch_set_num_threads(1L), silent = TRUE)
+  cands <- lapply(widths, \(w) .mlp_train_one(z(x[i_tr, , drop = FALSE]), y[i_tr],
+                                               z(x[i_va, , drop = FALSE]), y[i_va],
+                                               width = w, device = device))
+  best <- cands[[which.max(vapply(cands, \(c) c$val_auc, numeric(1)))]]
+  structure(list(net = best$net, width = best$width, val_auc = best$val_auc, columns = colnames(x),
+                 mu = mu, sd = sdv, device = device), class = "sdm_mlp")
+}
+
+.predict_mlp <- function(fit, nd) {
+  m <- .mlp_design(nd, ref = fit$columns)
+  m <- sweep(sweep(m, 2, fit$mu, "-"), 2, fit$sd, "/")
+  tt <- torch::torch_tensor(m, dtype = torch::torch_float(), device = fit$device)
+  torch::with_no_grad(as.numeric(torch::nnf_softmax(fit$net(tt), dim = 2)[, 2]$to(device = "cpu")))
+}

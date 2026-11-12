@@ -1,0 +1,51 @@
+# Written as though this repo were already public (it will be).
+
+# Hub files never belong here (they live in the private outer TabPFN-SDM/ folder)
+CLAUDE.md
+TODO.md
+HANDOFF*.md
+_meta/
+notes/
+claude_notes_and_utils/
+
+# Secrets and local settings
+.env
+.Renviron
+.Rprofile
+*.token
+
+# Data, results and model weights: released on Zenodo, never committed
+data/
+results/
+_targets/
+analysis/_targets*/
+*.rds
+*.parquet
+*.ckpt
+*.pt
+*.pth
+*.tif
+*.nc
+*.zip
+*.pdf
+*.docx
+
+# R
+.Rhistory
+.RData
+.Rproj.user/
+*.Rcheck/
+/*.tar.gz
+renv/library/
+renv/staging/
+
+# Python
+__pycache__/
+*.egg-info/
+.venv/
+.pytest_cache/
+.ipynb_checkpoints/
+
+# Windows device-name artefact on Drive
+/nul
+~nul

@@ -1,0 +1,11 @@
+^analysis$
+^hpc$
+^config$
+^notebooks$
+^python$
+^README\.md$
+^.*\.Rproj$
+^\.Rproj\.user$
+^\.gitignore$
+^nul$
+^PORT-REPORT\.md$

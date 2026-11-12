@@ -1,0 +1,45 @@
+Package: tabpfnsdm
+Title: Species Distribution Modelling with the TabPFN Tabular Foundation Model
+Version: 0.0.0.9000
+Authors@R:
+    person("Russell", "Dinnage", email = "dinnage@ualberta.ca", role = c("aut", "cre"),
+           comment = c(ORCID = "0000-0003-0846-2819"))
+Description: Fits species distribution models with TabPFN, a pretrained tabular
+    foundation model, from presence and background data: a balanced subsample
+    ensemble for default use, available directly and as a 'parsnip' model for
+    'tidymodels' workflows, classical comparators with matched settings,
+    evaluation against presence-absence surveys, spatial block cross-validation
+    over survey sites, and a joint mixed model for comparing models across
+    datasets. Also holds the analysis pipeline for the paper "A Niche in the
+    Machine".
+License: MIT + file LICENSE
+Encoding: UTF-8
+Roxygen: list(markdown = TRUE)
+RoxygenNote: 7.3.3
+Depends:
+    R (>= 4.1)
+Imports:
+    parsnip (>= 1.2.0),
+    reticulate (>= 1.41),
+    rlang,
+    stats,
+    terra,
+    utils
+Suggests:
+    callr,
+    dials,
+    lme4,
+    maxnet,
+    mgcv,
+    modEvA,
+    nabor,
+    pkgload,
+    randomForest,
+    recipes,
+    rsample,
+    testthat (>= 3.0.0),
+    torch,
+    withr,
+    workflows,
+    yardstick
+Config/testthat/edition: 3
