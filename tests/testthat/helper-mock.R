@@ -6,11 +6,11 @@
 fake_calls <- new.env()
 
 fake_tabpfn <- function(X_train, y_train, X_test, subsample_indices, cat_indices,
-                        checkpoint, device, seed, cache = NULL) {
+                        checkpoint, device, seed, cache = NULL, weights = NULL) {
   stopifnot(!identical(checkpoint, "auto"))
   fake_calls$last <- list(X_train = X_train, y_train = y_train, X_test = X_test,
                           subsample_indices = subsample_indices, cat_indices = cat_indices,
-                          checkpoint = checkpoint, device = device, seed = seed)
+                          checkpoint = checkpoint, device = device, seed = seed, weights = weights)
   s <- apply(X_train, 2, stats::sd, na.rm = TRUE)
   s[!is.finite(s) | s == 0] <- 1
   Z <- sweep(X_test, 2, s, "/")

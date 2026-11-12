@@ -25,7 +25,7 @@
 #'
 #' Engine arguments (passed through `parsnip::set_engine()`) are those of
 #' [fit_tabpfn_sdm()]: `n_background`, `checkpoint` (default `"v3_default"`), `categorical`,
-#' `device`, `seed`, plus `presence_level`.
+#' `device`, `seed`, `weights` (finetuned weights), plus `presence_level`.
 #'
 #' @param mode Only `"classification"`.
 #' @param engine Only `"tabpfnsdm"`.
@@ -75,7 +75,7 @@ update.tabpfn_sdm <- function(object, parameters = NULL, n_estimators = NULL, fr
 #'
 #' @param x Predictor data frame.
 #' @param y Two-level factor outcome.
-#' @param n_estimators,n_background,checkpoint,categorical,device,seed See [fit_tabpfn_sdm()].
+#' @param n_estimators,n_background,checkpoint,categorical,device,seed,weights See [fit_tabpfn_sdm()].
 #' @param presence_level The level of `y` that means presence, when it is not one of the
 #'   names recognised by [tabpfn_sdm()].
 #' @param object A fit returned by `tabpfn_sdm_fit_xy()`.
@@ -85,7 +85,7 @@ update.tabpfn_sdm <- function(object, parameters = NULL, n_estimators = NULL, fr
 #' @export
 tabpfn_sdm_fit_xy <- function(x, y, n_estimators = 16L, n_background = NULL,
                               checkpoint = "v3_default", categorical = NULL, device = "auto",
-                              seed = 32639L, presence_level = NULL) {
+                              seed = 32639L, presence_level = NULL, weights = NULL) {
   if (is.data.frame(y)) y <- y[[1]]   # parsnip's data.frame interface can pass y this way
   if (!is.factor(y)) y <- factor(y)
   lv <- levels(y)
@@ -98,7 +98,8 @@ tabpfn_sdm_fit_xy <- function(x, y, n_estimators = 16L, n_background = NULL,
   d$.occ <- as.integer(y == pres)
   fit <- fit_tabpfn_sdm(d, predictors = setdiff(names(d), ".occ"), checkpoint = checkpoint,
                         n_estimators = n_estimators %||% 16L, n_background = n_background,
-                        categorical = categorical, device = device, seed = seed, response = ".occ")
+                        categorical = categorical, device = device, seed = seed, response = ".occ",
+                        weights = weights)
   fit$outcome_levels <- lv
   fit$presence_level <- pres
   fit

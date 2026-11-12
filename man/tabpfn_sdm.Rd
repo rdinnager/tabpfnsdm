@@ -55,7 +55,7 @@ ENMTools predicts many times per fit (raster blocks, evaluation, marginal plots)
 
 Engine arguments (passed through \code{parsnip::set_engine()}) are those of
 \code{\link[=fit_tabpfn_sdm]{fit_tabpfn_sdm()}}: \code{n_background}, \code{checkpoint} (default \code{"v3_default"}), \code{categorical},
-\code{device}, \code{seed}, plus \code{presence_level}.
+\code{device}, \code{seed}, \code{weights} (finetuned weights), plus \code{presence_level}.
 }
 \examples{
 if (requireNamespace("parsnip", quietly = TRUE)) {

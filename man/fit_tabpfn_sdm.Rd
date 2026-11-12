@@ -14,7 +14,8 @@ fit_tabpfn_sdm(
   categorical = NULL,
   device = "auto",
   seed = 32639L,
-  response = "occ"
+  response = "occ",
+  weights = NULL
 )
 }
 \arguments{
@@ -46,6 +47,12 @@ Factors are passed to TabPFN as 0-based integer codes of their training levels.}
 
 \item{response}{Name of the 0/1 response column when \code{presences} holds presences and
 background together (\code{"present"} for tidysdm's \code{sdm_data}).}
+
+\item{weights}{Optional path to finetuned weights (\code{\link[=finetune_tabpfn_sdm]{finetune_tabpfn_sdm()}}, or a file from
+the paper's runs). The ensemble is then exactly as for default TabPFN with the finetuned
+network in it, as the paper scored its finetuned models. \code{checkpoint} must be the base the
+weights were trained from; files written by \code{\link[=finetune_tabpfn_sdm]{finetune_tabpfn_sdm()}} record it and a
+mismatch is an error, while the paper's own files record none (they came from \code{"v3_default"}).}
 }
 \value{
 An object of class \code{tabpfn_sdm_fit}.

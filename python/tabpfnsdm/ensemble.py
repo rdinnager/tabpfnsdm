@@ -62,8 +62,18 @@ def make_classifier(subsample_indices, checkpoint=DEFAULT_CHECKPOINT, device="au
 
 
 def fit_balanced_ensemble(X_train, y_train, subsample_indices, cat_indices=None,
-                          checkpoint=DEFAULT_CHECKPOINT, device="auto", seed=DEFAULT_SEED):
-    """Build and fit the classifier once, for many calls to ``predict_presence``."""
+                          checkpoint=DEFAULT_CHECKPOINT, device="auto", seed=DEFAULT_SEED,
+                          weights=None):
+    """Build and fit the classifier once, for many calls to ``predict_presence``.
+
+    ``weights``: a finetuned weights file (from ``finetune()`` or the paper's runs); the
+    ensemble is then exactly as for default TabPFN with the finetuned network in it, as
+    ``run_tabpfn_ss_finetuned()`` did. ``checkpoint`` must be the base it was trained from.
+    """
+    if weights is not None:
+        from .finetuning import native_checkpoint
+
+        checkpoint = native_checkpoint(weights, checkpoint)
     X_train = np.asarray(X_train, dtype=np.float32)
     y_train = np.asarray(y_train, dtype=np.int64)
     if set(np.unique(y_train).tolist()) != {0, 1}:
@@ -82,7 +92,8 @@ def predict_presence(clf, X_test):
 
 
 def predict_balanced_ensemble(X_train, y_train, X_test, subsample_indices, cat_indices=None,
-                              checkpoint=DEFAULT_CHECKPOINT, device="auto", seed=DEFAULT_SEED):
+                              checkpoint=DEFAULT_CHECKPOINT, device="auto", seed=DEFAULT_SEED,
+                              weights=None):
     """Presence probabilities for ``X_test`` from the balanced ensemble.
 
     Parameters
@@ -94,13 +105,14 @@ def predict_balanced_ensemble(X_train, y_train, X_test, subsample_indices, cat_i
     checkpoint : a name from ``MODEL_VARIANTS`` or a checkpoint path; never "auto".
     device : "auto", "cuda" or "cpu".
     seed : passed to TabPFN as ``random_state``.
+    weights : optional finetuned weights file (see ``fit_balanced_ensemble``).
 
     Returns
     -------
     numpy.ndarray of shape (n_test,): probability of presence.
     """
     clf = fit_balanced_ensemble(X_train, y_train, subsample_indices, cat_indices=cat_indices,
-                                checkpoint=checkpoint, device=device, seed=seed)
+                                checkpoint=checkpoint, device=device, seed=seed, weights=weights)
     out = predict_presence(clf, X_test)
     del clf
     _free_gpu()

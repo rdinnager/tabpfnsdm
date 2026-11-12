@@ -46,6 +46,11 @@
 #'   Factors are passed to TabPFN as 0-based integer codes of their training levels.
 #' @param device `"auto"` (GPU if available), `"cuda"` or `"cpu"`.
 #' @param seed Random seed for the subsample draws and TabPFN's own randomness.
+#' @param weights Optional path to finetuned weights ([finetune_tabpfn_sdm()], or a file from
+#'   the paper's runs). The ensemble is then exactly as for default TabPFN with the finetuned
+#'   network in it, as the paper scored its finetuned models. `checkpoint` must be the base the
+#'   weights were trained from; files written by [finetune_tabpfn_sdm()] record it and a
+#'   mismatch is an error, while the paper's own files record none (they came from `"v3_default"`).
 #' @param response Name of the 0/1 response column when `presences` holds presences and
 #'   background together (`"present"` for tidysdm's `sdm_data`).
 #' @return An object of class `tabpfn_sdm_fit`.
@@ -63,8 +68,15 @@
 #' }
 fit_tabpfn_sdm <- function(presences, background = NULL, predictors = NULL,
                            checkpoint = "v3_default", n_estimators = 16L, n_background = NULL,
-                           categorical = NULL, device = "auto", seed = 32639L, response = "occ") {
+                           categorical = NULL, device = "auto", seed = 32639L, response = "occ",
+                           weights = NULL) {
   checkpoint <- .check_checkpoint(checkpoint)
+  if (!is.null(weights)) {
+    if (!is.character(weights) || length(weights) != 1L || !file.exists(weights)) {
+      stop("`weights` must be the path of an existing finetuned weights file.", call. = FALSE)
+    }
+    weights <- normalizePath(weights, winslash = "/")
+  }
   device <- match.arg(device, c("auto", "cuda", "cpu"))
   n_estimators <- as.integer(n_estimators)
   if (length(n_estimators) != 1L || is.na(n_estimators) || n_estimators < 1L) {
@@ -85,7 +97,7 @@ fit_tabpfn_sdm <- function(presences, background = NULL, predictors = NULL,
     x = x, y = y, predictors = names(x), levels = levels, categorical = categorical,
     subsample_indices = idx, n_background = attr(idx, "n_background"),
     checkpoint = checkpoint, n_estimators = n_estimators, device = device, seed = as.integer(seed),
-    cache = new.env(parent = emptyenv())
+    weights = weights, cache = new.env(parent = emptyenv())
   ), class = "tabpfn_sdm_fit")
 }
 
@@ -163,7 +175,8 @@ predict.tabpfn_sdm_fit <- function(object, newdata, ...) {
     checkpoint = object$checkpoint,
     device = object$device,
     seed = object$seed,
-    cache = object$cache
+    cache = object$cache,
+    weights = object$weights
   )
   p <- as.numeric(p)
   if (length(p) != nrow(nd)) stop("TabPFN returned ", length(p), " predictions for ", nrow(nd), " rows.",
@@ -180,7 +193,7 @@ predict.tabpfn_sdm_fit <- function(object, newdata, ...) {
 #' fit restored from disk has a dead Python pointer and is rebuilt.
 #' @noRd
 .tabpfn_predict_proba <- function(X_train, y_train, X_test, subsample_indices, cat_indices,
-                                  checkpoint, device, seed, cache = NULL) {
+                                  checkpoint, device, seed, cache = NULL, weights = NULL) {
   py <- .tabpfn_py()
   clf <- if (!is.null(cache)) cache$clf
   if (is.null(clf) || reticulate::py_is_null_xptr(clf)) {
@@ -188,7 +201,7 @@ predict.tabpfn_sdm_fit <- function(object, newdata, ...) {
       X_train = X_train, y_train = as.integer(y_train),
       subsample_indices = lapply(subsample_indices, as.integer),
       cat_indices = if (length(cat_indices)) as.list(as.integer(cat_indices)) else NULL,
-      checkpoint = checkpoint, device = device, seed = as.integer(seed)
+      checkpoint = checkpoint, device = device, seed = as.integer(seed), weights = weights
     )
     if (!is.null(cache)) cache$clf <- clf
   }
@@ -197,7 +210,8 @@ predict.tabpfn_sdm_fit <- function(object, newdata, ...) {
 
 #' @export
 print.tabpfn_sdm_fit <- function(x, ...) {
-  cat(sprintf("Default TabPFN (balanced ensemble), checkpoint %s\n", x$checkpoint))
+  cat(if (is.null(x$weights)) sprintf("Default TabPFN (balanced ensemble), checkpoint %s\n", x$checkpoint)
+      else sprintf("Finetuned TabPFN (balanced ensemble), weights %s on base %s\n", basename(x$weights), x$checkpoint))
   cat(sprintf("  %d presences, %d background; %d members of %d presences + %d background\n",
               sum(x$y == 1L), sum(x$y == 0L), x$n_estimators, sum(x$y == 1L), x$n_background))
   cat(sprintf("  %d predictors%s; device %s; seed %d\n", length(x$predictors),

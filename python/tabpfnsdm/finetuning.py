@@ -1,0 +1,353 @@
+"""Finetuning TabPFN on many species at once, as the paper's revision runs did, and scoring with
+finetuned weights.
+
+The recipe (the e7 runs: hpc/jobs/e7-arms.sh, e7-loo.sh, e7-blk.sh driving
+scripts/run_e4_combined.R and python/finetune_tabpfn_iterative.py):
+
+* every parameter trained, none frozen; AdamW (weight decay 0.01, torch's default);
+* base learning rate 1e-6, scaled by sqrt(8) for gradient accumulation over 8 tasks;
+* linear warm-up over the first 5% of optimizer steps from 1/25 of the peak, then cosine decay
+  to 1/25,000 of the peak, spanning all epochs (40);
+* loss: cross-entropy over the query rows, mean-reduced per task, divided by the
+  accumulation count;
+* one task per species per slot: context = presence-background rows, query = survey sites,
+  each balanced and capped at 1,500 rows; context augmented each epoch;
+* the training model is TabPFN with 2 estimators in batched fit mode;
+* the final epoch's weights are kept; nothing is selected by validation.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import os
+import tempfile
+import time
+from dataclasses import asdict, dataclass, field
+
+import numpy as np
+
+from .tasks import build_epoch, epoch_slots
+from .variants import resolve_checkpoint
+
+CHECKPOINT_FORMAT = "tabpfnsdm-finetuned-1"
+
+
+@dataclass
+class FinetuneConfig:
+    checkpoint: str = "v3_default"     # the base model; never "auto"
+    epochs: int = 40
+    lr: float = 1e-6                   # base LR, before accumulation scaling
+    grad_accum: int = 8
+    lr_accum_scale: str = "sqrt"       # "sqrt", "linear" or "none"
+    warmup_pct: float = 0.05
+    weight_decay: float = 0.01
+    max_context: int = 1500
+    max_query: int = 1500
+    target_per_source: int = 2270      # tasks per source per epoch (per-dataset arms: 2270)
+    cap_sources: bool = False          # all-datasets models: True, target = 2258 / n_sources
+    augment: bool = True
+    augment_args: dict = field(default_factory=dict)
+    block_cv: bool = False             # train on one block-CV fold per task, fresh each epoch
+    n_estimators_train: int = 2
+    seed: int = 32639                  # data draws
+    model_seed: int = 12345            # torch / TabPFN seed (config$seed of the original)
+    device: str = "auto"
+    max_steps: int | None = None       # stop after this many optimizer steps (smoke tests)
+    save_every_epoch: bool = False
+
+
+def _device(device):
+    import torch
+
+    if device == "auto":
+        return "cuda" if torch.cuda.is_available() else "cpu"
+    return device
+
+
+def _set_seeds(seed):
+    import random
+
+    import torch
+
+    random.seed(seed)
+    np.random.seed(seed)
+    torch.manual_seed(seed)
+
+
+def training_classifier(checkpoint, device, n_estimators=2, seed=12345):
+    """The TabPFN classifier whose single model is trained (batched fit mode)."""
+    import torch
+    from tabpfn import TabPFNClassifier
+
+    clf = TabPFNClassifier(model_path=resolve_checkpoint(checkpoint), ignore_pretraining_limits=True,
+                           device=device, n_estimators=n_estimators, random_state=seed,
+                           inference_precision=torch.float32, fit_mode="batched",
+                           differentiable_input=False)
+    clf._initialize_model_variables()
+    clf.softmax_temperature_ = clf.softmax_temperature
+    if len(clf.models_) != 1:
+        raise ValueError("finetuning needs exactly one model in the classifier")
+    return clf
+
+
+def _preprocess(clf, ds, seed):
+    """One dataset through TabPFN's preprocessing, with the caller's split kept exactly."""
+    from tabpfn.finetuning.data_util import get_preprocessed_dataset_chunks
+
+    n_train = len(ds["X_train"])
+
+    def identity_split(X, y, random_state=None, stratify=None):  # noqa: ARG001
+        return X[:n_train], X[n_train:], y[:n_train], y[n_train:]
+
+    return get_preprocessed_dataset_chunks(
+        calling_instance=clf,
+        X_raw=np.vstack([ds["X_train"], ds["X_test"]]).astype(np.float32),
+        y_raw=np.concatenate([ds["y_train"], ds["y_test"]]).astype(np.int64),
+        split_fn=identity_split, max_data_size=None, model_type="classifier",
+        equal_split_size=False, data_shuffle_seed=seed, preprocessing_random_state=seed,
+        shuffle=False)
+
+
+def lr_schedule(optimizer, total_steps, peak_lr, warmup_pct):
+    """Linear warm-up from peak/25 to peak over warmup_pct of the steps, then cosine to peak/25000."""
+    from torch.optim.lr_scheduler import CosineAnnealingLR, LinearLR, SequentialLR
+
+    warm = max(1, int(round(warmup_pct * total_steps)))
+    decay = max(1, total_steps - warm)
+    for g in optimizer.param_groups:
+        g["lr"] = peak_lr
+    return SequentialLR(optimizer, milestones=[warm], schedulers=[
+        LinearLR(optimizer, start_factor=1 / 25, end_factor=1.0, total_iters=warm),
+        CosineAnnealingLR(optimizer, T_max=decay, eta_min=peak_lr / 25000)])
+
+
+def peak_lr(cfg):
+    f = {"sqrt": math.sqrt(cfg.grad_accum), "linear": float(cfg.grad_accum), "none": 1.0}[cfg.lr_accum_scale]
+    return cfg.lr * (f if cfg.grad_accum > 1 else 1.0)
+
+
+def save_weights(model, path, cfg, epoch, extra=None):
+    """Weights plus the base checkpoint they came from, written temp-then-rename."""
+    import torch
+
+    payload = {"format": CHECKPOINT_FORMAT, "model_state_dict": model.state_dict(),
+               "base_checkpoint": cfg.checkpoint, "epoch": int(epoch),
+               "config": json.dumps(asdict(cfg)), **(extra or {})}
+    d = os.path.dirname(os.path.abspath(path))
+    os.makedirs(d, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=d, suffix=".tmp")
+    os.close(fd)
+    torch.save(payload, tmp)
+    if os.path.getsize(tmp) == 0:
+        raise OSError(f"empty write: {tmp}")
+    os.replace(tmp, path)
+    return path
+
+
+def read_weights(path):
+    """The saved dict, and the base checkpoint name it needs (None for the original runs'
+    files, which did not record it: those were trained from v3_default)."""
+    import torch
+
+    ck = torch.load(path, map_location="cpu", weights_only=False)
+    if "model_state_dict" not in ck:
+        raise ValueError(f"{path}: no model_state_dict; not a finetuned TabPFN checkpoint")
+    return ck, ck.get("base_checkpoint")
+
+
+def finetune(tasks, output, config=None, log=print):
+    """Finetune on a list of Task objects and write the final weights to ``output``.
+
+    Returns a list of per-epoch dicts (epoch, mean training loss, optimizer steps, seconds).
+    """
+    import torch
+    from torch.optim import AdamW
+    from torch.utils.data import DataLoader, ConcatDataset
+    from tabpfn.architectures.interface import PerformanceOptions
+    from tabpfn.finetuning.data_util import meta_dataset_collator
+
+    cfg = config or FinetuneConfig()
+    if str(cfg.checkpoint).lower() == "auto":
+        raise ValueError('checkpoint "auto" is not allowed: name the base model')
+    device = _device(cfg.device)
+    _set_seeds(cfg.model_seed)
+    clf = training_classifier(cfg.checkpoint, device, cfg.n_estimators_train, cfg.model_seed)
+    model = clf.models_[0]
+    model.train()
+
+    slots, by_src = epoch_slots(tasks, cfg.target_per_source, cfg.cap_sources)
+    log(f"[finetune] {len(tasks)} species in {len(by_src)} sources -> {len(slots)} tasks/epoch; "
+        f"{cfg.epochs} epochs; base {cfg.checkpoint}; device {device}")
+    # Activation checkpointing (recomputing layers in the backward pass) saves GPU memory and
+    # leaves the numbers unchanged; the original runs used it. torch refuses it on a CPU-only
+    # forward pass ("device state was initialized in the forward pass of a Checkpoint"), so it
+    # is on for CUDA only.
+    perf = PerformanceOptions(force_recompute_layer=device != "cpu", use_chunkwise_inference=False)
+    loss_fn = torch.nn.CrossEntropyLoss(reduction="none")
+    optimizer = scheduler = None
+    history, steps_done = [], 0
+
+    for epoch in range(1, cfg.epochs + 1):
+        t0 = time.time()
+        data = build_epoch(tasks, slots, by_src, epoch, cfg.seed, augment=cfg.augment,
+                           block_cv=cfg.block_cv, max_context=cfg.max_context,
+                           max_query=cfg.max_query, augment_args=cfg.augment_args)
+        pre = ConcatDataset([_preprocess(clf, d, cfg.seed) for d in data])
+        g = torch.Generator()
+        g.manual_seed(cfg.model_seed + epoch)
+        loader = DataLoader(pre, batch_size=1, shuffle=True, collate_fn=meta_dataset_collator,
+                            generator=g)
+        if optimizer is None:
+            # the horizon is fixed from epoch 1's task count, as in create_training_state()
+            total = -(-len(loader) // cfg.grad_accum) * cfg.epochs
+            optimizer = AdamW(model.parameters(), lr=peak_lr(cfg), weight_decay=cfg.weight_decay)
+            scheduler = lr_schedule(optimizer, total, peak_lr(cfg), cfg.warmup_pct)
+            log(f"[finetune] {total} optimizer steps; peak LR {peak_lr(cfg):.3g}")
+        losses, n_acc = [], 0
+        for batch in loader:
+            Xc, Xq, yc, yq = batch.X_context, batch.X_query, batch.y_context, batch.y_query
+            ys = yc if isinstance(yc, (list, tuple)) else [yc]
+            cls_c = set(torch.cat([t.reshape(-1).unique() for t in ys]).tolist())
+            if cls_c != set(yq.reshape(-1).unique().tolist()):
+                continue                 # check_class_consistency(): skip, as the original did
+            if n_acc % cfg.grad_accum == 0:
+                optimizer.zero_grad()
+            clf.fit_from_preprocessed(Xc, yc, batch.cat_indices, batch.configs, performance_options=perf)
+            logits = clf.forward(Xq, return_logits=True)
+            loss = loss_fn(logits, yq.to(device)).mean()
+            (loss / cfg.grad_accum).backward()
+            n_acc += 1
+            losses.append(float(loss.item()))
+            if n_acc % cfg.grad_accum == 0:
+                optimizer.step()
+                scheduler.step()
+                steps_done += 1
+                if cfg.max_steps and steps_done >= cfg.max_steps:
+                    break
+        if n_acc % cfg.grad_accum and not (cfg.max_steps and steps_done >= cfg.max_steps):
+            optimizer.step()          # flush the tail of the epoch
+            scheduler.step()
+            steps_done += 1
+        rec = dict(epoch=epoch, train_loss=float(np.mean(losses)) if losses else float("nan"),
+                   tasks=len(losses), steps=steps_done, lr=optimizer.param_groups[0]["lr"],
+                   seconds=time.time() - t0)
+        history.append(rec)
+        log(f"[finetune] epoch {epoch}: loss {rec['train_loss']:.4f}, {rec['tasks']} tasks, "
+            f"step {steps_done}, LR {rec['lr']:.3g}, {rec['seconds']:.0f} s")
+        if cfg.save_every_epoch:
+            root, ext = os.path.splitext(output)
+            save_weights(model, f"{root}_epoch{epoch:03d}{ext or '.pt'}", cfg, epoch)
+        if cfg.max_steps and steps_done >= cfg.max_steps:
+            break
+    save_weights(model, output, cfg, history[-1]["epoch"], extra={"history": history})
+    return history
+
+
+# ---------------------------------------------------------------------------
+# Inference with finetuned weights
+# ---------------------------------------------------------------------------
+_NATIVE = {}
+
+
+def native_checkpoint(weights, checkpoint=None):
+    """A TabPFN-format checkpoint holding the finetuned weights, built once per file.
+
+    The base architecture is ``checkpoint`` if given, else the base recorded in the file, else
+    "v3_default" (what the original runs, which recorded none, were trained from).
+    """
+    from tabpfn import TabPFNClassifier
+    from tabpfn.model_loading import save_tabpfn_model
+
+    st = os.stat(weights)
+    key = (os.path.abspath(weights), st.st_mtime, st.st_size, checkpoint)
+    if key in _NATIVE and os.path.exists(_NATIVE[key]):
+        return _NATIVE[key]
+    ck, base = read_weights(weights)
+    if checkpoint is not None and base is not None and checkpoint != base:
+        raise ValueError(f"{weights} was finetuned from {base!r}, not {checkpoint!r}")
+    base = checkpoint or base or "v3_default"
+    shell = TabPFNClassifier(model_path=resolve_checkpoint(base), n_estimators=2,
+                             ignore_pretraining_limits=True, device="cpu")
+    shell._initialize_model_variables()
+    shell.models_[0].load_state_dict(ck["model_state_dict"])
+    d = tempfile.mkdtemp(prefix="tabpfnsdm_")
+    path = os.path.join(d, "finetuned_native.ckpt")
+    save_tabpfn_model(shell, path)
+    _NATIVE[key] = path
+    return path
+
+
+def score_tasks(tasks, weights=None, checkpoint=None, n_estimators=16, device="auto",
+                seed=32639, block_cv=False):
+    """Per-site predictions and scores for every task, with default or finetuned weights.
+
+    Each task's context goes to the balanced ensemble (``predict_balanced_ensemble``); its
+    survey sites are predicted and scored. Returns (sites, scores) as lists of dicts. With
+    ``block_cv`` each task is scored on one block-CV fold (numpy draws, not the R fold).
+    ``checkpoint`` is the base model: "v3_default" when None and no weights are given; with
+    weights, the base recorded in the weights file (an explicit value must agree with it).
+    """
+    import zlib
+
+    from .ensemble import balanced_subsample_indices, predict_balanced_ensemble
+    from .tasks import block_cv_folds, pick_fold
+
+    ckpt = native_checkpoint(weights, checkpoint) if weights else (checkpoint or "v3_default")
+    sites, scores = [], []
+    for t in tasks:
+        Xtr, ytr, Xte, yte, rows = t.X_train, t.y_train, t.X_test, t.y_test, np.arange(len(t.y_test))
+        if block_cv:
+            rng = np.random.default_rng([seed, zlib.crc32(t.key.encode("utf-8"))])
+            f = pick_fold(block_cv_folds(t.train_xy, t.test_xy, rng=rng), ytr, yte, rng)
+            if f is None:
+                continue
+            Xtr, ytr, Xte, yte, rows = Xtr[f["train"]], ytr[f["train"]], Xte[f["test"]], yte[f["test"]], f["test"]
+        if len(np.unique(ytr)) < 2:
+            continue
+        idx = balanced_subsample_indices(ytr, n_estimators=n_estimators, seed=seed)
+        p = predict_balanced_ensemble(Xtr, ytr, Xte, idx, checkpoint=ckpt, device=device, seed=seed)
+        for r, o, q in zip(rows, yte, p):
+            sites.append(dict(source=t.source, species=t.species, row=int(r), occ=int(o), p=float(q)))
+        scores.append(dict(source=t.source, species=t.species, n_sites=len(yte), **score(yte, p)))
+    return sites, scores
+
+
+def score(y, p):
+    """ROC-AUC, PR-AUC (yardstick's definition) and calibration slope, as the R score_sdm()."""
+    y = np.asarray(y)
+    p = np.asarray(p, dtype=np.float64)
+    if len(np.unique(y)) < 2:
+        return dict(roc_auc=float("nan"), pr_auc=float("nan"), calibration_slope=float("nan"))
+    from scipy.stats import rankdata
+
+    r = rankdata(p)
+    n1, n0 = (y == 1).sum(), (y == 0).sum()
+    roc = (r[y == 1].sum() - n1 * (n1 + 1) / 2) / (n1 * n0)
+    o = np.argsort(-p, kind="stable")
+    ps, ys = p[o], y[o]
+    last = np.append(ps[1:] != ps[:-1], True)
+    tp, fp = np.cumsum(ys == 1)[last], np.cumsum(ys == 0)[last]
+    rec = np.concatenate([[0.0], tp / n1])
+    prec = np.concatenate([[1.0], tp / (tp + fp)])
+    pr = float(np.sum(np.diff(rec) * (prec[1:] + prec[:-1]) / 2))
+    return dict(roc_auc=float(roc), pr_auc=pr, calibration_slope=_slope(y, p))
+
+
+def _slope(y, p, iters=50):
+    eps = 1e-7
+    x = np.log(np.clip(p, eps, 1 - eps) / (1 - np.clip(p, eps, 1 - eps)))
+    X = np.column_stack([np.ones_like(x), x])
+    b = np.zeros(2)
+    for _ in range(iters):           # Newton-Raphson logistic regression
+        mu = 1 / (1 + np.exp(-(X @ b)))
+        w = mu * (1 - mu)
+        H = X.T @ (X * w[:, None])
+        try:
+            step = np.linalg.solve(H, X.T @ (y - mu))
+        except np.linalg.LinAlgError:
+            return float("nan")
+        b = b + step
+        if np.max(np.abs(step)) < 1e-10:
+            break
+    return float(b[1])

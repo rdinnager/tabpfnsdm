@@ -15,7 +15,8 @@ tabpfn_sdm_fit_xy(
   categorical = NULL,
   device = "auto",
   seed = 32639L,
-  presence_level = NULL
+  presence_level = NULL,
+  weights = NULL
 )
 
 tabpfn_sdm_predict_prob(object, new_data)
@@ -27,7 +28,7 @@ tabpfn_sdm_predict_class(object, new_data)
 
 \item{y}{Two-level factor outcome.}
 
-\item{n_estimators, n_background, checkpoint, categorical, device, seed}{See \code{\link[=fit_tabpfn_sdm]{fit_tabpfn_sdm()}}.}
+\item{n_estimators, n_background, checkpoint, categorical, device, seed, weights}{See \code{\link[=fit_tabpfn_sdm]{fit_tabpfn_sdm()}}.}
 
 \item{presence_level}{The level of \code{y} that means presence, when it is not one of the
 names recognised by \code{\link[=tabpfn_sdm]{tabpfn_sdm()}}.}

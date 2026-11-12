@@ -12,6 +12,7 @@ from .ensemble import (
     predict_presence,
 )
 from .variants import DEFAULT_CHECKPOINT, MODEL_VARIANTS, resolve_checkpoint
+from .tasks import Task, load_tasks, make_task, save_task
 
 __all__ = [
     "DEFAULT_CHECKPOINT",
@@ -23,6 +24,24 @@ __all__ = [
     "predict_balanced_ensemble",
     "predict_presence",
     "resolve_checkpoint",
+    "Task",
+    "load_tasks",
+    "make_task",
+    "save_task",
+    "FinetuneConfig",
+    "finetune",
+    "score_tasks",
 ]
+
+
+
+def __getattr__(name):
+    # the finetuning module imports torch lazily; expose it without importing at load
+    if name in ("FinetuneConfig", "finetune", "score_tasks"):
+        from . import finetuning as _ft
+
+        return getattr(_ft, name)
+    raise AttributeError(name)
+
 
 __version__ = "0.0.0.dev0"

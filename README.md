@@ -20,16 +20,23 @@ model, and the code for the paper *A Niche in the Machine*.
 
 ```r
 library(tabpfnsdm)
-sp <- simulate_sdm_corpus()$species$sp1          # toy presence-background + survey data
+corpus <- simulate_sdm_corpus()                    # toy presence-background + survey data
+sp  <- corpus$species$sp1
 
 fit <- fit_tabpfn_sdm(sp$train)                   # default TabPFN: 16 balanced subsamples
 p   <- predict(fit, sp$test)                      # needs Python with tabpfn (set up on first use)
 score_sdm(sp$test$occ, p)                         # ROC-AUC, PR-AUC, calibration slope
 
 cmp <- fit_comparators(sp$train)                  # RF, MaxNet, GAM, MLP with the paper's settings
+w   <- finetune_tabpfn_sdm(corpus$species, "ft.pt")  # finetune on many species (GPU; hours)
+fit_ft <- fit_tabpfn_sdm(sp$train, weights = w)       # default ensemble, finetuned network
 cv  <- block_cv_folds(sp$train_xy, sp$test_xy,    # spatial block CV over survey sites
                       sp$train$occ, sp$test$occ, species = "sp1")
 ```
+
+On a cluster, `write_sdm_tasks()` writes the species as task files for the command line:
+`python -m tabpfnsdm finetune --tasks DIR --out ft.pt` and
+`python -m tabpfnsdm score --tasks DIR --weights ft.pt --out-dir scores/`.
 
 For tidymodels (and so ENMTools 2.0), default TabPFN is also a parsnip model:
 
