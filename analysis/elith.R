@@ -9,10 +9,10 @@
 ## Hold-outs: the same rule as the survey corpora (Russell, 2026-11-12: "Use the same hold out strategy for disdat
 ## as for the corpora"), tabpfnsdm::holdout_splits() seeded per species. The revision's disdat hold-outs used
 ## rsample::initial_split() and spatialsample::spatial_block_cv() instead, so its hold-out scores are not a reference.
-regimes <- unlist(cfg$run$elith_regimes %||% c("survey", "holdout_random", "holdout_spatial"))
 library(targets)
 for (f in list.files("R", pattern = "[.]R$", full.names = TRUE)) source(f)
 cfg <- analysis_config()
+regimes <- unlist(cfg$run$elith_regimes %||% c("survey", "holdout_random", "holdout_spatial"))
 tar_option_set(packages = "tabpfnsdm", error = "stop",
                controller = if (cfg$run$workers > 1) crew::crew_controller_local(workers = cfg$run$workers,
                                                                               seconds_idle = 60))
