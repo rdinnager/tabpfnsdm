@@ -48,7 +48,7 @@ block_cv_folds <- function(train_xy, test_xy, occ_train = NULL, occ_test = NULL,
   tb <- .block_id(tr$lon, tr$lat, lat0, block_km)
   sb <- .block_id(te$lon, te$lat, lat0, block_km)
   ub <- unique(sb)
-  fold_of <- .with_seed(seed, stats::setNames(sample(rep_len(seq_len(k), length(ub))), ub))
+  fold_of <- .with_seed(seed, stats::setNames(sample(rep_len(seq_len(k), length(ub))), ub), default_kind = TRUE)
   fold <- unname(fold_of[sb])
   ptr <- .xyz_km(tr$lon, tr$lat)
   pte <- .xyz_km(te$lon, te$lat)
@@ -68,7 +68,7 @@ block_cv_folds <- function(train_xy, test_xy, occ_train = NULL, occ_test = NULL,
     if (length(yo) != nrow(tr) || length(yt) != nrow(te)) {
       stop("`occ_train` / `occ_test` must have one value per row of `train_xy` / `test_xy`.", call. = FALSE)
     }
-    ord <- .with_seed(.species_seed(species), sample.int(length(folds)))
+    ord <- .with_seed(.species_seed(species), sample.int(length(folds)), default_kind = TRUE)
     for (j in ord) {
       f <- folds[[j]]
       if (length(unique(yo[f$train])) == 2 && length(unique(yt[f$test])) == 2) {

@@ -9,8 +9,10 @@ holdout_splits(
   xy = NULL,
   regime = c("random", "spatial"),
   test_frac = 0.2,
-  block_deg = 2,
-  seed = 32639L
+  block_deg = 2^(3:-4),
+  tol = 0.05,
+  seed = 32639L,
+  species = NULL
 )
 }
 \arguments{
@@ -23,13 +25,22 @@ predictors are ignored), or just the \code{occ} vector.}
 
 \item{test_frac}{Target share held out.}
 
-\item{block_deg}{Block size in degrees for \code{spatial}.}
+\item{block_deg}{Candidate block sizes in degrees for \code{spatial}, tried from largest to
+smallest (default 8 down to 1/16, halving).}
+
+\item{tol}{How far above \code{test_frac} the realised share of a spatial hold-out may go.}
 
 \item{seed}{Seed for the draw.}
+
+\item{species}{Optional species name. When given, the seed is derived from it (the same
+stable name-based seed \code{\link[=block_cv_folds]{block_cv_folds()}} uses), so each species' split can be regenerated
+on its own and does not depend on which other species were drawn before it. \code{seed} is then
+ignored.}
 }
 \value{
 \code{list(train, test)} of 1-based row indices, with the realised test share as
-attribute \code{test_share}; or \code{NULL} when the split does not meet the minimum counts.
+attribute \code{test_share} (and, for \code{spatial}, the chosen block size as \code{block_deg}); or
+\code{NULL} when no split meets the minimum counts (and, for \code{spatial}, the share limit).
 }
 \description{
 The ordinary hold-outs the paper compares with the survey test: a split of a species'
@@ -41,11 +52,17 @@ corpora (\code{build_survey_corpora.R}).
 \item \strong{\code{random}}: each presence and each background row is a test row with probability 0.2,
 drawn independently (presences first, then background). Kept only if at least 5
 presences are in the test rows and at least 10 in the training rows.
-\item \strong{\code{spatial}}: square blocks of \code{block_deg} degrees (2) of longitude and latitude, ONE
-grid over presences and background together; the blocks are shuffled and taken in turn
-until at least \code{test_frac} (20\%) of all points are held out, so a held-out block is held
-out for both point types. Kept only if test and training rows each hold at least 5 (test)
-or 10 (training) presences and 10 background points.
+\item \strong{\code{spatial}}: square blocks of longitude and latitude, ONE grid over presences and
+background together; the blocks are shuffled and taken in turn until at least \code{test_frac}
+(20\%) of all points are held out, so a held-out block is held out for both point types.
+\strong{The block size is chosen per species}: the sizes in \code{block_deg} are tried from largest
+to smallest, and the first whose draw holds out at most \code{test_frac + tol} of the points
+(about 20\%) and meets the minimum counts is kept. So a species spread over a continent
+gets large blocks, and one in a small region (where a single large block can hold most
+of its records) gets small ones. Minimum counts: at least 5 presences and 10 background
+points in the test rows, and 10 of each in the training rows.
+The corpora were first built with fixed 2-degree blocks (\code{build_survey_corpora.R});
+\code{block_deg = 2} reproduces that rule.
 }
 
 A high hold-out score means the model reproduces where records were collected, not where

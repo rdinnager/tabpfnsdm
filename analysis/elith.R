@@ -1,10 +1,15 @@
 ## Project "elith": the Elith et al. (2020) benchmark (226 species, six regions).
-##   compute: classical models and default TabPFN, survey test, with a regression check against the scores the
-##            revision reported (which species differ, and whether the difference is expected);
+##   compute: classical models and default TabPFN on the survey test and on the two ordinary presence-background
+##            hold-outs, with a regression check of the survey scores against the ones the revision reported
+##            (which species differ, and whether the difference is expected);
 ##   load:    the released classical and default-TabPFN scores.
 ##   finetuned: the per-dataset, all-datasets and leave-one-out models always rescore (their weights retrain).
 ## Factor predictors (vegsys, ontveg, age, toxicats, calc) are KEPT for every model, as in the submission;
 ## the revision's classical runner had dropped them, so those regions' classical scores are expected to change.
+## Hold-outs: the same rule as the survey corpora (Russell, 2026-11-12: "Use the same hold out strategy for disdat
+## as for the corpora"), tabpfnsdm::holdout_splits() seeded per species. The revision's disdat hold-outs used
+## rsample::initial_split() and spatialsample::spatial_block_cv() instead, so its hold-out scores are not a reference.
+regimes <- unlist(cfg$run$elith_regimes %||% c("survey", "holdout_random", "holdout_spatial"))
 library(targets)
 for (f in list.files("R", pattern = "[.]R$", full.names = TRUE)) source(f)
 cfg <- analysis_config()
@@ -15,7 +20,8 @@ ref <- function(f) file.path(cfg$paths$reference, f)
 
 base <- list(
   tar_target(bundle_file, cfg$paths$disdat_bundle, format = "file"),
-  tar_target(disdat, load_disdat(bundle_file)),
+  tar_target(coords_file, cfg$paths$disdat_coords, format = "file"),
+  tar_target(disdat, load_disdat(bundle_file, coords_file)),
   tar_target(chunk_files, write_species_chunks(disdat, out_path(cfg, "elith", "chunks"), "disdat", cfg$run$chunk),
              format = "file"),
   tar_target(chunk_list, chunk_files),
@@ -24,10 +30,10 @@ base <- list(
 
 computed <- list(
   tar_target(classical, classical_species_list(readRDS(chunk_list), "disdat", unlist(cfg$run$classical),
-                                               regimes = "survey"),
+                                               regimes = regimes),
              pattern = map(chunk_list)),
   tar_target(tabpfn_default, if (isTRUE(cfg$run$tabpfn))
-               tabpfn_species_list(readRDS(chunk_list), "disdat", regimes = "survey", device = cfg$run$tabpfn_device),
+               tabpfn_species_list(readRDS(chunk_list), "disdat", regimes = regimes, device = cfg$run$tabpfn_device),
              pattern = map(chunk_list), deployment = "main"),
   tar_target(scores, rbind(classical, tabpfn_default)),
   tar_target(scores_file, write_csv_atomic(scores, out_path(cfg, "elith", "scores.csv")), format = "file"),

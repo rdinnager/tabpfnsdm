@@ -131,7 +131,7 @@ fit_tabpfn_sdm <- function(presences, background = NULL, predictors = NULL,
       b <- absence_idx[sample.int(length(absence_idx), n_bg)]
       ii <- c(presence_idx, b)
       as.integer(ii[sample.int(length(ii))])
-    })
+    }, default_kind = TRUE)
   })
   attr(out, "n_background") <- n_bg
   out

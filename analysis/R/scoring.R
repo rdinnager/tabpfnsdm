@@ -7,14 +7,34 @@ long_scores <- function(corpus, species, regime, model, truth, pred) {
              metric = s$.metric, value = s$.estimate, n_sites = sum(!is.na(pred)))
 }
 
-## The fold the paper scores for a species under block CV (one fold, chosen by species name).
-species_fold <- function(sp, key) {
-  if (is.null(sp$train_xy) || is.null(sp$test_xy)) return(NULL)
-  tabpfnsdm::block_cv_folds(sp$train_xy, sp$test_xy, sp$train$occ, sp$test$occ, species = key)$chosen
+#' Training and test rows of one species under a regime, or NULL when the regime cannot be built:
+#' * "survey": all presence-background rows, scored at every survey site;
+#' * "block": the species' block-CV fold over the survey sites;
+#' * "holdout_random" / "holdout_spatial": the ordinary presence-background hold-outs of
+#'   tabpfnsdm::holdout_splits() (the corpus rule: rows held out independently with p = 0.2, or
+#'   2-degree blocks over presences and background taken until 20% of points are out), seeded on the
+#'   species name; scored on the held-out presence and background rows, not the survey.
+#' Self-contained (only tabpfnsdm:: calls): it is shipped to the separate TabPFN process.
+regime_split <- function(sp, name, regime) {
+  switch(regime,
+    survey = list(train = sp$train, test = sp$test),
+    block = {
+      ## the fold the paper scores for a species under block CV (one fold, chosen by species name)
+      f <- if (is.null(sp$train_xy) || is.null(sp$test_xy)) NULL else
+        tabpfnsdm::block_cv_folds(sp$train_xy, sp$test_xy, sp$train$occ, sp$test$occ, species = name)$chosen
+      if (is.null(f)) NULL else list(train = sp$train[f$train, , drop = FALSE], test = sp$test[f$test, , drop = FALSE])
+    },
+    holdout_random = , holdout_spatial = {
+      kind <- sub("^holdout_", "", regime)
+      if (kind == "spatial" && is.null(sp$train_xy)) return(NULL)
+      h <- tabpfnsdm::holdout_splits(sp$train, sp$train_xy, kind, species = name)
+      if (is.null(h)) NULL else list(train = sp$train[h$train, , drop = FALSE], test = sp$train[h$test, , drop = FALSE])
+    },
+    stop("unknown regime: ", regime))
 }
 
-#' Classical models on one species, for each regime: "survey" (all training rows, every site)
-#' and "block" (the species' block-CV fold). Factor predictors are kept (as in the submission).
+#' Classical models on one species, for each regime (see regime_split()). Factor predictors are kept
+#' (as in the submission).
 classical_species <- function(sp, name, corpus, models, regimes = c("survey", "block"), seed = 32639L,
                               rng_kind = "L'Ecuyer-CMRG") {
   ## The revision's classical runner fitted inside furrr with `seed = 32639`, which switches each worker to
@@ -23,12 +43,9 @@ classical_species <- function(sp, name, corpus, models, regimes = c("survey", "b
   old <- RNGkind()[1]; RNGkind(rng_kind); on.exit(RNGkind(old), add = TRUE)
   out <- list()
   for (rg in regimes) {
-    tr <- sp$train; te <- sp$test
-    if (rg == "block") {
-      f <- species_fold(sp, name)
-      if (is.null(f)) next
-      tr <- tr[f$train, , drop = FALSE]; te <- te[f$test, , drop = FALSE]
-    }
+    s <- regime_split(sp, name, rg)
+    if (is.null(s)) next
+    tr <- s$train; te <- s$test
     ## One model at a time, as the revision's runner did: a failure (GAM's "inner loop 3", glmnet's
     ## infeasible path, an MLP validation split with one class) must not take the other models with it.
     ## A failed model gives NA scores with n_sites = 0, so it shows in the scores rather than vanishing.
@@ -55,24 +72,21 @@ classical_species_list <- function(species, corpus, models, regimes = c("survey"
 #' PyTorch and R's torch (the MLP) cannot share one process on Windows.
 tabpfn_species_list <- function(species, corpus, regimes = c("survey", "block"), device = "auto",
                                 model = "default", weights = NULL, balanced = TRUE) {
-  callr::r(function(species, corpus, regimes, device, model, weights, balanced, fold_fun, long_fun) {
+  callr::r(function(species, corpus, regimes, device, model, weights, balanced, split_fun, long_fun) {
     out <- list()
     for (s in names(species)) {
       sp <- species[[s]]
       for (rg in regimes) {
-        tr <- sp$train; te <- sp$test
-        if (rg == "block") {
-          f <- fold_fun(sp, s)
-          if (is.null(f)) next
-          tr <- tr[f$train, , drop = FALSE]; te <- te[f$test, , drop = FALSE]
-        }
+        sx <- split_fun(sp, s, rg)
+        if (is.null(sx)) next
+        tr <- sx$train; te <- sx$test
         fit <- tabpfnsdm::fit_tabpfn_sdm(tr, device = device, weights = weights, balanced = balanced)
         out[[length(out) + 1L]] <- long_fun(corpus, s, rg, model, te$occ, predict(fit, te))
       }
     }
     do.call(rbind, out)
   }, args = list(species = species, corpus = corpus, regimes = regimes, device = device, model = model,
-                 weights = weights, balanced = balanced, fold_fun = species_fold, long_fun = long_scores),
+                 weights = weights, balanced = balanced, split_fun = regime_split, long_fun = long_scores),
   env = c(callr::rcmd_safe_env(), RETICULATE_PYTHON = Sys.getenv("RETICULATE_PYTHON"),
           R_LIBS = Sys.getenv("R_LIBS")), timeout = 7 * 24 * 3600)
 }

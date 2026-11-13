@@ -3,6 +3,7 @@
 paths:
   benchmark: output_toy/benchmark
   disdat_bundle: data/disdat_bundle.rds
+  disdat_coords: data/disdat_coords.rds
   reference: data/reference
   released: data/released
   weights: data/weights
@@ -17,7 +18,7 @@ modes:
 run:
   workers: 4
   classical: [rf, maxnet, gam, mlp]
-  regimes: [survey, block]
+  regimes: [survey, block, holdout_random, holdout_spatial]   # hold-outs: tabpfnsdm::holdout_splits()
   tabpfn: true
   tabpfn_device: cpu
   finetuned: false

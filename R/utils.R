@@ -9,15 +9,21 @@
 #' previous `.Random.seed` back afterwards. The draws inside `code` are exactly those of
 #' `set.seed(seed); code`, so results match the original scripts bit for bit.
 #' @noRd
-.with_seed <- function(seed, code) {
+.with_seed <- function(seed, code, default_kind = FALSE) {
   genv <- globalenv()
   had <- exists(".Random.seed", envir = genv, inherits = FALSE)
   old <- if (had) get(".Random.seed", envir = genv, inherits = FALSE) else NULL
+  old_kind <- RNGkind()
   on.exit({
+    RNGkind(old_kind[1], old_kind[2], old_kind[3])
     if (had) assign(".Random.seed", old, envir = genv) else
       if (exists(".Random.seed", envir = genv, inherits = FALSE)) rm(".Random.seed", envir = genv)
   }, add = TRUE)
-  set.seed(seed)
+  ## default_kind = TRUE: draw with R's default generator whatever the caller has set, so a data split
+  ## (hold-out, block folds, subsamples) is the same in every process; a caller running under
+  ## L'Ecuyer-CMRG (the classical runner) would otherwise get different splits from the same seed.
+  if (default_kind) set.seed(seed, kind = "Mersenne-Twister", normal.kind = "Inversion", sample.kind = "Rejection")
+  else set.seed(seed)
   force(code)
 }
 

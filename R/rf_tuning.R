@@ -47,7 +47,7 @@ tune_rf <- function(species, n_select = 20L, grid = rf_grid(), seed = 32639L) {
   }, logical(1))
   pool <- sort(names(species)[ok])
   if (!length(pool)) stop("No species has both classes in its survey and presences in training.", call. = FALSE)
-  pick <- if (length(pool) > n_select) .with_seed(seed, sort(sample(pool, n_select))) else pool
+  pick <- if (length(pool) > n_select) .with_seed(seed, sort(sample(pool, n_select)), default_kind = TRUE) else pool
   rows <- list()
   for (sp in pick) {
     s <- species[[sp]]

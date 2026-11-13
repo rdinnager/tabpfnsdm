@@ -76,15 +76,46 @@ test_that("the random hold-out holds out about 20% of each class", {
   expect_equal(h$test, ref)
 })
 
-test_that("the spatial hold-out takes whole 2-degree blocks for both point types", {
+test_that("the spatial hold-out takes whole blocks, of the largest size that holds out ~20%", {
   sp4 <- simulate_sdm_corpus(n_presence = 200, n_background = 600, seed = 7)$species$sp1
   h <- holdout_splits(sp4$train, sp4$train_xy, "spatial")
   expect_false(is.null(h))
-  blk <- paste(floor(sp4$train_xy$lon / 2), floor(sp4$train_xy$lat / 2), sep = "_")
+  size <- attr(h, "block_deg")
+  expect_true(size %in% 2^(3:-4))
+  blk <- paste(floor(sp4$train_xy$lon / size), floor(sp4$train_xy$lat / size), sep = "_")
   expect_length(intersect(blk[h$test], blk[h$train]), 0)       # no block split across train and test
   expect_gte(attr(h, "test_share"), 0.2)
+  expect_lte(attr(h, "test_share"), 0.25)
+  ## every larger candidate fails (too much held out, or too few presences on one side)
+  larger <- 2^(3:-4)[2^(3:-4) > size]
+  for (s in larger) expect_null(holdout_splits(sp4$train, sp4$train_xy, "spatial", block_deg = s))
+  ## a fixed size is the corpus builder's original rule, with the share limit
+  h2 <- holdout_splits(sp4$train, sp4$train_xy, "spatial", block_deg = 2, tol = Inf)
+  expect_equal(attr(h2, "block_deg"), 2)
+  expect_gte(attr(h2, "test_share"), 0.2)
   expect_null(holdout_splits(sp$train[1:30, ], regime = "random"))   # too few presences to hold out
   expect_error(holdout_splits(sp$train, regime = "spatial"), "needs `xy`")
+})
+
+test_that("a species name seeds the hold-out on its own", {
+  a <- holdout_splits(sp$train, regime = "random", species = "awt01")
+  expect_equal(holdout_splits(sp$train, regime = "random", species = "awt01"), a)
+  expect_equal(holdout_splits(sp$train, regime = "random", seed = tabpfnsdm:::.species_seed("awt01")), a)
+  expect_false(identical(holdout_splits(sp$train, regime = "random", species = "awt02")$test, a$test))
+  withr::with_seed(1, x1 <- holdout_splits(sp$train, regime = "random", species = "awt01"))
+  expect_equal(x1, a)                                   # independent of the global random state
+  ## and of the generator the caller runs under (the classical runner uses L'Ecuyer-CMRG)
+  sp4 <- simulate_sdm_corpus(n_presence = 200, n_background = 600, seed = 7)$species$sp1
+  s0 <- holdout_splits(sp4$train, sp4$train_xy, "spatial", species = "nz05")
+  old <- RNGkind()
+  RNGkind("L'Ecuyer-CMRG")
+  r1 <- holdout_splits(sp4$train, regime = "random", species = "awt01")
+  s1 <- holdout_splits(sp4$train, sp4$train_xy, "spatial", species = "nz05")
+  kind_after <- RNGkind()[1]
+  RNGkind(old[1], old[2], old[3])
+  expect_equal(kind_after, "L'Ecuyer-CMRG")             # the caller's generator is left alone
+  expect_equal(r1, holdout_splits(sp4$train, regime = "random", species = "awt01"))
+  expect_equal(s1, s0)
 })
 
 ## ---- reliability bins ------------------------------------------------------------------------

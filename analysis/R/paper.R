@@ -1,8 +1,10 @@
 ## Tables and the numbers file for the paper.
 
 #' Table 1: one joint model per regime x metric (compare_models), reference default TabPFN when present.
-table1_joint <- function(scores, nsim = 1000L, ncpus = 1L, metrics = c("roc_auc", "pr_auc")) {
-  sc <- scores[scores$metric %in% metrics & is.finite(scores$value), ]
+#' Only the survey tests (as-is and block CV); the presence-background hold-outs are a separate analysis.
+table1_joint <- function(scores, nsim = 1000L, ncpus = 1L, metrics = c("roc_auc", "pr_auc"),
+                         regimes = c("survey", "block")) {
+  sc <- scores[scores$metric %in% metrics & is.finite(scores$value) & scores$regime %in% regimes, ]
   out <- list()
   for (rg in unique(sc$regime)) for (mt in metrics) {
     g <- sc[sc$regime == rg & sc$metric == mt, c("corpus", "species", "model", "value")]

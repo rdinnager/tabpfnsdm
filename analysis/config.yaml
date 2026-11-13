@@ -1,9 +1,10 @@
 # Analysis configuration. Every path can be overridden by an environment variable
-# (TABPFNSDM_BENCHMARK, TABPFNSDM_DISDAT_BUNDLE, TABPFNSDM_REFERENCE, TABPFNSDM_RELEASED,
+# (TABPFNSDM_BENCHMARK, TABPFNSDM_DISDAT_BUNDLE, TABPFNSDM_DISDAT_COORDS, TABPFNSDM_REFERENCE, TABPFNSDM_RELEASED,
 # TABPFNSDM_WEIGHTS, TABPFNSDM_OUTPUT), and every mode by TABPFNSDM_MODE_<PROJECT>.
 paths:
   benchmark: data/benchmark            # the sdm-survey-benchmark release (15 corpora + coordinate sidecars)
   disdat_bundle: data/disdat_bundle.rds  # Elith et al. 2020 benchmark, prepared as in the submission
+  disdat_coords: data/disdat_coords.rds  # lon/lat of its rows and sites (for the spatial hold-out and block CV)
   reference: data/reference            # the revision's reported per-species results, for regression checks
   released: data/released              # released results (Zenodo), read in "load" mode
   weights: data/weights                # finetuned TabPFN weights, one file per model
@@ -22,7 +23,8 @@ modes:
 run:
   workers: 8                 # local CPU workers (crew)
   classical: [rf, maxnet, gam, mlp]
-  regimes: [survey, block]
+  regimes: [survey, block, holdout_random, holdout_spatial]   # hold-outs: tabpfnsdm::holdout_splits()
+  elith_regimes: [survey, holdout_random, holdout_spatial]   # the same hold-out rule as the corpora
   tabpfn: true               # default TabPFN; on real corpora this is a GPU job
   tabpfn_device: auto
   finetuned: false           # score finetuned weights (needs the weights files and a GPU)

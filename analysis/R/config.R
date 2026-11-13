@@ -3,6 +3,7 @@
 ## environment variable, so machine-specific locations never need to be written into the repository.
 
 PATH_ENV <- c(benchmark = "TABPFNSDM_BENCHMARK", disdat_bundle = "TABPFNSDM_DISDAT_BUNDLE",
+              disdat_coords = "TABPFNSDM_DISDAT_COORDS",
               reference = "TABPFNSDM_REFERENCE", released = "TABPFNSDM_RELEASED",
               weights = "TABPFNSDM_WEIGHTS", output = "TABPFNSDM_OUTPUT")
 

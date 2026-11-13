@@ -163,7 +163,7 @@ write_toy_benchmark <- function(dir, n_species = 3L, seed = 32639L) {
         cc[[s]] <- list(survey = list(train = tr, test = te))
         co[[s]] <- list(train = trxy, test = data.frame(site = seq_len(nrow(te)), x$test_xy))
       }
-    })
+    }, default_kind = TRUE)
     f <- file.path(dir, paste0(nm, ".rds"))
     .save_rds_atomic(cc, f)
     .save_rds_atomic(co, file.path(dir, paste0(nm, "_coords.rds")))

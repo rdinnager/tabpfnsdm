@@ -7,11 +7,17 @@
 #' * **`random`**: each presence and each background row is a test row with probability 0.2,
 #'   drawn independently (presences first, then background). Kept only if at least 5
 #'   presences are in the test rows and at least 10 in the training rows.
-#' * **`spatial`**: square blocks of `block_deg` degrees (2) of longitude and latitude, ONE
-#'   grid over presences and background together; the blocks are shuffled and taken in turn
-#'   until at least `test_frac` (20%) of all points are held out, so a held-out block is held
-#'   out for both point types. Kept only if test and training rows each hold at least 5 (test)
-#'   or 10 (training) presences and 10 background points.
+#' * **`spatial`**: square blocks of longitude and latitude, ONE grid over presences and
+#'   background together; the blocks are shuffled and taken in turn until at least `test_frac`
+#'   (20%) of all points are held out, so a held-out block is held out for both point types.
+#'   **The block size is chosen per species**: the sizes in `block_deg` are tried from largest
+#'   to smallest, and the first whose draw holds out at most `test_frac + tol` of the points
+#'   (about 20%) and meets the minimum counts is kept. So a species spread over a continent
+#'   gets large blocks, and one in a small region (where a single large block can hold most
+#'   of its records) gets small ones. Minimum counts: at least 5 presences and 10 background
+#'   points in the test rows, and 10 of each in the training rows.
+#'   The corpora were first built with fixed 2-degree blocks (`build_survey_corpora.R`);
+#'   `block_deg = 2` reproduces that rule.
 #'
 #' A high hold-out score means the model reproduces where records were collected, not where
 #' the species occurs; the survey test is the one that measures the second.
@@ -21,18 +27,26 @@
 #' @param xy Longitude and latitude of every row (data frame or matrix), required for `spatial`.
 #' @param regime `"random"` or `"spatial"`.
 #' @param test_frac Target share held out.
-#' @param block_deg Block size in degrees for `spatial`.
+#' @param block_deg Candidate block sizes in degrees for `spatial`, tried from largest to
+#'   smallest (default 8 down to 1/16, halving).
+#' @param tol How far above `test_frac` the realised share of a spatial hold-out may go.
 #' @param seed Seed for the draw.
+#' @param species Optional species name. When given, the seed is derived from it (the same
+#'   stable name-based seed [block_cv_folds()] uses), so each species' split can be regenerated
+#'   on its own and does not depend on which other species were drawn before it. `seed` is then
+#'   ignored.
 #' @return `list(train, test)` of 1-based row indices, with the realised test share as
-#'   attribute `test_share`; or `NULL` when the split does not meet the minimum counts.
+#'   attribute `test_share` (and, for `spatial`, the chosen block size as `block_deg`); or
+#'   `NULL` when no split meets the minimum counts (and, for `spatial`, the share limit).
 #' @export
 #' @examples
 #' sp <- simulate_sdm_corpus()$species$sp1
 #' h <- holdout_splits(sp$train, sp$train_xy, "spatial")
 #' table(sp$train$occ[h$test])
 holdout_splits <- function(data, xy = NULL, regime = c("random", "spatial"), test_frac = 0.2,
-                           block_deg = 2, seed = 32639L) {
+                           block_deg = 2^(3:-4), tol = 0.05, seed = 32639L, species = NULL) {
   regime <- match.arg(regime)
+  if (!is.null(species)) seed <- .species_seed(species)
   occ <- .as_occ01(if (is.data.frame(data)) data$occ else data)
   if (anyNA(occ)) stop("`occ` has missing values.", call. = FALSE)
   ip <- which(occ == 1L)
@@ -42,30 +56,41 @@ holdout_splits <- function(data, xy = NULL, regime = c("random", "spatial"), tes
       tp <- sample(c(TRUE, FALSE), length(ip), TRUE, c(test_frac, 1 - test_frac))
       tb <- sample(c(TRUE, FALSE), length(ib), TRUE, c(test_frac, 1 - test_frac))
       c(ip[tp], ib[tb])
-    })
+    }, default_kind = TRUE)
     if (sum(occ[test] == 1L) < 5 || sum(occ[-test] == 1L) < 10) return(NULL)
   } else {
     if (is.null(xy)) stop("The spatial hold-out needs `xy`.", call. = FALSE)
     ll <- as.matrix(.lonlat(xy))
     if (nrow(ll) != length(occ)) stop("`xy` must have one row per row of `data`.", call. = FALSE)
-    bp <- .deg_block(ll[ip, , drop = FALSE], block_deg)
-    bb <- .deg_block(ll[ib, , drop = FALSE], block_deg)
-    ## make_block_split(): one grid, one draw over the union of blocks
-    ub <- .with_seed(seed, sample(unique(c(bp, bb))))
-    all_b <- c(bp, bb)
-    cum <- cumsum(as.numeric(table(all_b)[ub])) / length(all_b)
-    n_take <- max(1L, which(cum >= test_frac)[1])
-    if (is.na(n_take)) n_take <- length(ub)
-    tb <- ub[seq_len(n_take)]
-    pt <- bp %in% tb
-    bt <- bb %in% tb
-    if (sum(pt) < 5 || sum(!pt) < 10 || sum(bt) < 10 || sum(!bt) < 10) return(NULL)
-    test <- c(ip[pt], ib[bt])
+    test <- NULL
+    for (size in sort(unique(block_deg), decreasing = TRUE)) {
+      test <- .block_holdout(ll, ip, ib, size, test_frac, test_frac + tol, seed)
+      if (!is.null(test)) break
+    }
+    if (is.null(test)) return(NULL)
   }
-  test <- sort(test)
-  out <- list(train = setdiff(seq_along(occ), test), test = test)
+  out <- list(train = setdiff(seq_along(occ), test), test = sort(test))
   attr(out, "test_share") <- length(test) / length(occ)
+  if (regime == "spatial") attr(out, "block_deg") <- size
   out
+}
+
+## One spatial hold-out at one block size (make_block_split(): one grid, one draw over the union of
+## blocks), or NULL when it holds out more than `max_share` or misses the minimum counts.
+.block_holdout <- function(ll, ip, ib, size, test_frac, max_share, seed) {
+  bp <- .deg_block(ll[ip, , drop = FALSE], size)
+  bb <- .deg_block(ll[ib, , drop = FALSE], size)
+  ub <- .with_seed(seed, sample(unique(c(bp, bb))), default_kind = TRUE)
+  all_b <- c(bp, bb)
+  cum <- cumsum(as.numeric(table(all_b)[ub])) / length(all_b)
+  n_take <- which(cum >= test_frac)[1]
+  if (is.na(n_take)) n_take <- length(ub)
+  if (cum[n_take] > max_share) return(NULL)
+  tb <- ub[seq_len(n_take)]
+  pt <- bp %in% tb
+  bt <- bb %in% tb
+  if (sum(pt) < 5 || sum(!pt) < 10 || sum(bt) < 10 || sum(!bt) < 10) return(NULL)
+  c(ip[pt], ib[bt])
 }
 
 .deg_block <- function(xy, size) paste(floor(xy[, 1] / size), floor(xy[, 2] / size), sep = "_")

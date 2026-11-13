@@ -66,5 +66,5 @@ simulate_sdm_corpus <- function(n_species = 3L, n_presence = 60L, n_background =
     })
     names(species) <- paste0("sp", seq_len(n_species))
     list(species = species)
-  })
+  }, default_kind = TRUE)
 }

@@ -5,8 +5,8 @@ when its own inputs change:
 
 | Project | Inputs | What it does |
 |---|---|---|
-| `corpus` | the 15 corpora of the survey benchmark release | data-contract check; classical models and default TabPFN, survey test and block CV; finetuned models when their weights exist |
-| `elith` | the Elith et al. (2020) benchmark | classical models and default TabPFN with a regression check against the reported scores; finetuned models |
+| `corpus` | the 15 corpora of the survey benchmark release | data-contract check; classical models and default TabPFN on the survey test, block CV and the random and spatial presence-background hold-outs (`tabpfnsdm::holdout_splits()`, block size chosen per species); finetuned models when their weights exist |
+| `elith` | the Elith et al. (2020) benchmark | classical models and default TabPFN on the survey test and on the same random and spatial hold-outs as the corpora, with a regression check against the reported survey scores; finetuned models |
 | `sage` | SAGE as distributed | released default-TabPFN and DeepSDM results; finetuned models rescored |
 | `reptiles` | reptile range-map corpus (validation only) | released default TabPFN; reptile-only and all-datasets finetunes rescored |
 | `simulation` | the simulator | released results |
@@ -16,7 +16,7 @@ when its own inputs change:
 
 `config.yaml` holds the paths, a `compute` / `load` switch per project, and run settings (CPU workers, which
 classical models, whether default TabPFN runs and on which device, bootstrap draws). Every path can be overridden by
-an environment variable (`TABPFNSDM_BENCHMARK`, `TABPFNSDM_DISDAT_BUNDLE`, `TABPFNSDM_REFERENCE`,
+an environment variable (`TABPFNSDM_BENCHMARK`, `TABPFNSDM_DISDAT_BUNDLE`, `TABPFNSDM_DISDAT_COORDS`, `TABPFNSDM_REFERENCE`,
 `TABPFNSDM_RELEASED`, `TABPFNSDM_WEIGHTS`, `TABPFNSDM_OUTPUT`), every mode by `TABPFNSDM_MODE_<PROJECT>`, and the
 config file itself by `TABPFNSDM_CONFIG`. In `load` mode a project reads the released results instead of computing.
 

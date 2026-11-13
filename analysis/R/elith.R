@@ -1,9 +1,13 @@
 ## The Elith et al. (2020) benchmark ("disdat"): reading the bundle and the regression check against the
 ## scores the revision reported.
 
-#' The disdat bundle as species lists: list(train, test, source = region). Factors kept.
-load_disdat <- function(bundle) {
+#' The disdat bundle as species lists: list(train, test, train_xy, test_xy, source, region, gam_formula).
+#' Factors kept. `coords` is the coordinates sidecar (by species: train = lon/lat per training row,
+#' test = site/lon/lat per survey site, in the bundle's row order); coordinates are used only to cut the
+#' spatial hold-out and the block-CV folds, never as predictors. Without it, train_xy/test_xy are NULL.
+load_disdat <- function(bundle, coords = NULL) {
   B <- readRDS(bundle)
+  C <- if (!is.null(coords) && nzchar(coords)) readRDS(coords) else NULL
   keep <- which(!vapply(B$all_spec_train, is.null, logical(1)) & !vapply(B$all_spec_test, is.null, logical(1)))
   sp <- lapply(keep, function(i) {
     tr <- as.data.frame(B$all_spec_train[[i]]); te <- as.data.frame(B$all_spec_test[[i]])
@@ -20,8 +24,14 @@ load_disdat <- function(bundle) {
       te[[v]] <- factor(as.character(te[[v]]), levels = levels(tr[[v]]))
     }
     region <- toupper(sub("[0-9]+$", "", B$all_spec_names[i]))
+    xy <- C[[B$all_spec_names[i]]]
+    if (!is.null(xy) && (nrow(xy$train) != nrow(tr) || nrow(xy$test) != nrow(te)))
+      stop("coordinates do not align with the bundle for ", B$all_spec_names[i])
     ## GAM uses Elith et al.'s region formulas, as the submission did (Russell, 2026-11-12)
-    list(train = tr, test = te, source = "disdat", region = region,
+    list(train = tr, test = te,
+         train_xy = if (is.null(xy)) NULL else as.data.frame(xy$train[, c("lon", "lat")]),
+         test_xy = if (is.null(xy)) NULL else as.data.frame(xy$test),
+         source = "disdat", region = region,
          gam_formula = tabpfnsdm::elith_gam_formula(region))
   })
   names(sp) <- B$all_spec_names[keep]
