@@ -13,7 +13,9 @@ fit_comparators(
   mlp_widths = c(32L, 64L, 128L),
   mlp_device = "cpu",
   seed = 32639L,
-  response = "occ"
+  response = "occ",
+  rf_setting = NULL,
+  gam_formula = NULL
 )
 }
 \arguments{
@@ -38,6 +40,16 @@ the inputs share, except \code{occ}, \code{siteid}, \code{spid} and geometry col
 
 \item{response}{Name of the 0/1 response column when \code{presences} holds presences and
 background together (\code{"present"} for tidysdm's \code{sdm_data}).}
+
+\item{rf_setting}{Optional random-forest setting: a one-row data frame or list with \code{mtry},
+\code{nodesize} and \code{maxnodes} (\code{NA} = unlimited), e.g. a row of \code{\link[=rf_grid]{rf_grid()}} or the \code{chosen}
+setting of \code{\link[=tune_rf]{tune_rf()}}. \code{mtry} is capped at the number of predictors. \code{NULL} (default)
+is the paper's RF: randomForest's defaults (\code{mtry = floor(sqrt(p))}, \code{nodesize = 1},
+unlimited nodes).}
+
+\item{gam_formula}{Optional GAM formula (a formula or a string with \code{occ} on the left), used
+instead of the automatic one, e.g. a region formula from \code{\link[=elith_gam_formula]{elith_gam_formula()}}. Factor
+predictors it names must be factors in the data.}
 }
 \value{
 An object of class \code{sdm_comparators}: a list of fitted models plus the

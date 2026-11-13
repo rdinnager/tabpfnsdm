@@ -28,6 +28,7 @@ Imports:
 Suggests:
     callr,
     dials,
+    dplyr,
     lme4,
     maxnet,
     mgcv,

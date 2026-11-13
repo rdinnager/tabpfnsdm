@@ -34,6 +34,14 @@
 #' @inheritParams fit_tabpfn_sdm
 #' @param models Which comparators to fit, any of `"rf"`, `"maxnet"`, `"gam"`, `"mlp"`.
 #' @param gam_max_k Upper bound on the GAM smooth basis size. `NULL` gives the paper's rule.
+#' @param gam_formula Optional GAM formula (a formula or a string with `occ` on the left), used
+#'   instead of the automatic one, e.g. a region formula from [elith_gam_formula()]. Factor
+#'   predictors it names must be factors in the data.
+#' @param rf_setting Optional random-forest setting: a one-row data frame or list with `mtry`,
+#'   `nodesize` and `maxnodes` (`NA` = unlimited), e.g. a row of [rf_grid()] or the `chosen`
+#'   setting of [tune_rf()]. `mtry` is capped at the number of predictors. `NULL` (default)
+#'   is the paper's RF: randomForest's defaults (`mtry = floor(sqrt(p))`, `nodesize = 1`,
+#'   unlimited nodes).
 #' @param mlp_widths Candidate MLP hidden widths; the paper's are 32, 64 and 128.
 #' @param mlp_device `"cpu"` or `"cuda"` for the MLP.
 #' @return An object of class `sdm_comparators`: a list of fitted models plus the
@@ -52,7 +60,7 @@
 fit_comparators <- function(presences, background = NULL, predictors = NULL,
                             models = c("rf", "maxnet", "gam", "mlp"), gam_max_k = NULL,
                             mlp_widths = c(32L, 64L, 128L), mlp_device = "cpu", seed = 32639L,
-                            response = "occ") {
+                            response = "occ", rf_setting = NULL, gam_formula = NULL) {
   models <- unique(match.arg(models, c("rf", "maxnet", "gam", "mlp"), several.ok = TRUE))
   tab <- .pb_table(presences, background, predictors, response)
   ok <- stats::complete.cases(tab$x)
@@ -67,9 +75,9 @@ fit_comparators <- function(presences, background = NULL, predictors = NULL,
                   check.names = FALSE)
   fits <- lapply(stats::setNames(models, models), function(m) {
     .with_seed(seed, switch(m,
-      rf = .fit_rf(d),
+      rf = .fit_rf(d, rf_setting),
       maxnet = .fit_maxnet(d),
-      gam = .fit_gam(d, max_k = gam_max_k),
+      gam = .fit_gam(d, max_k = gam_max_k, formula = gam_formula),
       mlp = .fit_mlp(d, widths = mlp_widths, device = mlp_device)
     ))
   })
@@ -134,9 +142,19 @@ print.sdm_comparators <- function(x, ...) {
 }
 
 ## ---- random forest: run_RF_downsamp() -------------------------------------------------------
-.fit_rf <- function(d) {
+.fit_rf <- function(d, setting = NULL) {
   n_pres <- sum(d$occ == "yes")
+  if (is.null(setting)) {
+    return(randomForest::randomForest(formula = occ ~ ., data = d, ntree = 1000,
+                                      sampsize = c(no = n_pres, yes = n_pres), replace = TRUE))
+  }
+  ## run_rf_tune_corpus.R's one(): the grid setting, mtry capped at the predictor count
+  p <- ncol(d) - 1L
+  mx <- setting[["maxnodes"]]
   randomForest::randomForest(formula = occ ~ ., data = d, ntree = 1000,
+                             mtry = min(as.numeric(setting[["mtry"]]), p),
+                             nodesize = as.numeric(setting[["nodesize"]]),
+                             maxnodes = if (is.null(mx) || is.na(mx)) NULL else as.numeric(mx),
                              sampsize = c(no = n_pres, yes = n_pres), replace = TRUE)
 }
 
@@ -173,8 +191,9 @@ sdm_gam_formula <- function(data, max_k = NULL) {
   stats::as.formula(paste("occ ~", paste(terms, collapse = " + ")), env = globalenv())
 }
 
-.fit_gam <- function(d, max_k = NULL) {
-  f <- sdm_gam_formula(d, max_k = max_k)
+.fit_gam <- function(d, max_k = NULL, formula = NULL) {
+  f <- if (is.null(formula)) sdm_gam_formula(d, max_k = max_k) else
+    stats::as.formula(if (inherits(formula, "formula")) deparse1(formula) else formula, env = globalenv())
   dd <- d
   dd$occ <- as.numeric(d$occ == "yes")
   n_pres <- sum(dd$occ == 1)
@@ -182,6 +201,36 @@ sdm_gam_formula <- function(data, max_k = NULL) {
   dd$.wt <- ifelse(dd$occ == 1, 1, n_pres / n_bg)
   mgcv::gam(formula = f, data = dd, family = stats::binomial(link = "logit"),
             weights = .wt, method = "REML")
+}
+
+#' Elith et al.'s GAM formula for a region of their benchmark
+#'
+#' The region formulas of Elith et al. (2020, Ecological Monographs, doi:10.1002/ecm.1486,
+#' Supplement), which the submitted paper used for the GAM on that benchmark
+#' (`get_region_gam_forms()` in its code): a smooth with mgcv's default basis per continuous
+#' covariate, and the categorical covariates as parametric terms. NZ leaves out `toxicats`;
+#' NSW enters `soilfert` and `disturb` linearly.
+#'
+#' @param region One of `"AWT"`, `"CAN"`, `"NSW"`, `"NZ"`, `"SA"`, `"SWI"` (any case).
+#' @return A formula string, `"occ ~ ..."`.
+#' @export
+#' @examples
+#' elith_gam_formula("NZ")
+elith_gam_formula <- function(region) {
+  sm <- function(v) paste(sprintf("s(%s)", v), collapse = " + ")
+  f <- list(
+    AWT = sm(c("bc04", "bc05", "bc06", "bc12", "bc15", "slope", "topo", "tri")),
+    CAN = paste(sm(c("alt", "asp2", "ontprec", "ontslp", "onttemp", "watdist")), "+ ontveg"),
+    NSW = paste(sm(c("cti", "mi", "rainann", "raindq", "rugged", "soildepth", "solrad", "tempann", "topo")),
+                "+ soilfert + disturb + vegsys"),
+    NZ = paste(sm(c("deficit", "hillshade", "mas", "mat", "r2pet", "slope", "sseas", "tseas", "vpd")), "+ age"),
+    SA = sm(c("sabio12", "sabio15", "sabio17", "sabio18", "sabio2", "sabio4", "sabio5", "sabio6")),
+    SWI = paste(sm(c("bcc", "ccc", "ddeg", "nutri", "pday", "precyy", "sfroyy", "slope", "sradyy", "swb", "topo")),
+                "+ calc")
+  )
+  r <- toupper(region)
+  if (!r %in% names(f)) stop("Unknown Elith et al. region: ", region, call. = FALSE)
+  paste("occ ~", f[[r]])
 }
 
 ## ---- MLP: run_MLP() ---------------------------------------------------------------------------

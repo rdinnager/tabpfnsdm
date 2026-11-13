@@ -6,11 +6,16 @@
 fake_calls <- new.env()
 
 fake_tabpfn <- function(X_train, y_train, X_test, subsample_indices, cat_indices,
-                        checkpoint, device, seed, cache = NULL, weights = NULL) {
+                        checkpoint, device, seed, cache = NULL, weights = NULL,
+                        balanced = TRUE, n_estimators = NULL) {
   stopifnot(!identical(checkpoint, "auto"))
+  if (!balanced) {   # one "member" on the whole table, no rebalancing
+    subsample_indices <- list(seq_len(nrow(X_train)) - 1L)
+  }
   fake_calls$last <- list(X_train = X_train, y_train = y_train, X_test = X_test,
                           subsample_indices = subsample_indices, cat_indices = cat_indices,
-                          checkpoint = checkpoint, device = device, seed = seed, weights = weights)
+                          checkpoint = checkpoint, device = device, seed = seed, weights = weights,
+                          balanced = balanced, n_estimators = n_estimators)
   s <- apply(X_train, 2, stats::sd, na.rm = TRUE)
   s[!is.finite(s) | s == 0] <- 1
   Z <- sweep(X_test, 2, s, "/")

@@ -38,7 +38,8 @@
 #' @param checkpoint TabPFN checkpoint, a name from [tabpfn_checkpoints()] or a file path.
 #'   Defaults to `"v3_default"`, the TabPFN-3 checkpoint used for default TabPFN in the paper.
 #'   `"auto"` is refused.
-#' @param n_estimators Number of ensemble members (balanced subsamples). The paper uses 16.
+#' @param n_estimators Number of ensemble members: balanced subsamples (the paper uses 16), or,
+#'   with `balanced = FALSE`, TabPFN's own estimators (the paper's unbalanced run used 8).
 #' @param n_background Background points per member. `NULL` (the paper's setting) uses as
 #'   many as there are presences. When there are fewer background points than that, every
 #'   member uses all of them and a warning is given.
@@ -51,6 +52,12 @@
 #'   network in it, as the paper scored its finetuned models. `checkpoint` must be the base the
 #'   weights were trained from; files written by [finetune_tabpfn_sdm()] record it and a
 #'   mismatch is an error, while the paper's own files record none (they came from `"v3_default"`).
+#' @param balanced `TRUE` (default TabPFN as the paper runs it). `FALSE` gives the unbalanced
+#'   variant of the paper's sensitivity analysis (M5): TabPFN on the whole, unbalanced training
+#'   table with its library settings, i.e. `n_estimators` (8) estimators over all rows, no
+#'   balanced subsamples, no averaging of logits before the softmax, no `balance_probabilities`,
+#'   softmax temperature 0.9, `memory_saving_mode = TRUE` and TabPFN's automatic inference
+#'   precision (the balanced ensemble uses float32).
 #' @param response Name of the 0/1 response column when `presences` holds presences and
 #'   background together (`"present"` for tidysdm's `sdm_data`).
 #' @return An object of class `tabpfn_sdm_fit`.
@@ -67,10 +74,11 @@
 #' score_sdm(sp$test$occ, p)
 #' }
 fit_tabpfn_sdm <- function(presences, background = NULL, predictors = NULL,
-                           checkpoint = "v3_default", n_estimators = 16L, n_background = NULL,
-                           categorical = NULL, device = "auto", seed = 32639L, response = "occ",
-                           weights = NULL) {
+                           checkpoint = "v3_default", n_estimators = if (balanced) 16L else 8L,
+                           n_background = NULL, categorical = NULL, device = "auto", seed = 32639L,
+                           response = "occ", weights = NULL, balanced = TRUE) {
   checkpoint <- .check_checkpoint(checkpoint)
+  balanced <- isTRUE(balanced)
   if (!is.null(weights)) {
     if (!is.character(weights) || length(weights) != 1L || !file.exists(weights)) {
       stop("`weights` must be the path of an existing finetuned weights file.", call. = FALSE)
@@ -92,12 +100,12 @@ fit_tabpfn_sdm <- function(presences, background = NULL, predictors = NULL,
   for (v in setdiff(categorical, fac)) x[[v]] <- factor(x[[v]])
   levels <- lapply(x[categorical], levels)
 
-  idx <- .balanced_subsamples(y, n_estimators, n_background, seed)
+  idx <- if (balanced) .balanced_subsamples(y, n_estimators, n_background, seed) else NULL
   structure(list(
     x = x, y = y, predictors = names(x), levels = levels, categorical = categorical,
-    subsample_indices = idx, n_background = attr(idx, "n_background"),
+    subsample_indices = idx, n_background = if (balanced) attr(idx, "n_background") else sum(y == 0L),
     checkpoint = checkpoint, n_estimators = n_estimators, device = device, seed = as.integer(seed),
-    weights = weights, cache = new.env(parent = emptyenv())
+    weights = weights, balanced = balanced, cache = new.env(parent = emptyenv())
   ), class = "tabpfn_sdm_fit")
 }
 
@@ -176,7 +184,9 @@ predict.tabpfn_sdm_fit <- function(object, newdata, ...) {
     device = object$device,
     seed = object$seed,
     cache = object$cache,
-    weights = object$weights
+    weights = object$weights,
+    balanced = !isFALSE(object$balanced),
+    n_estimators = object$n_estimators
   )
   p <- as.numeric(p)
   if (length(p) != nrow(nd)) stop("TabPFN returned ", length(p), " predictions for ", nrow(nd), " rows.",
@@ -193,15 +203,17 @@ predict.tabpfn_sdm_fit <- function(object, newdata, ...) {
 #' fit restored from disk has a dead Python pointer and is rebuilt.
 #' @noRd
 .tabpfn_predict_proba <- function(X_train, y_train, X_test, subsample_indices, cat_indices,
-                                  checkpoint, device, seed, cache = NULL, weights = NULL) {
+                                  checkpoint, device, seed, cache = NULL, weights = NULL,
+                                  balanced = TRUE, n_estimators = NULL) {
   py <- .tabpfn_py()
   clf <- if (!is.null(cache)) cache$clf
   if (is.null(clf) || reticulate::py_is_null_xptr(clf)) {
     clf <- py$fit_balanced_ensemble(
       X_train = X_train, y_train = as.integer(y_train),
-      subsample_indices = lapply(subsample_indices, as.integer),
+      subsample_indices = if (balanced) lapply(subsample_indices, as.integer) else NULL,
       cat_indices = if (length(cat_indices)) as.list(as.integer(cat_indices)) else NULL,
-      checkpoint = checkpoint, device = device, seed = as.integer(seed), weights = weights
+      checkpoint = checkpoint, device = device, seed = as.integer(seed), weights = weights,
+      balanced = balanced, n_estimators = if (balanced) NULL else as.integer(n_estimators)
     )
     if (!is.null(cache)) cache$clf <- clf
   }
@@ -210,6 +222,11 @@ predict.tabpfn_sdm_fit <- function(object, newdata, ...) {
 
 #' @export
 print.tabpfn_sdm_fit <- function(x, ...) {
+  if (isFALSE(x$balanced)) {
+    cat(sprintf("Unbalanced TabPFN (%d estimators on the whole table), checkpoint %s\n", x$n_estimators, x$checkpoint))
+    cat(sprintf("  %d presences, %d background\n", sum(x$y == 1L), sum(x$y == 0L)))
+    return(invisible(x))
+  }
   cat(if (is.null(x$weights)) sprintf("Default TabPFN (balanced ensemble), checkpoint %s\n", x$checkpoint)
       else sprintf("Finetuned TabPFN (balanced ensemble), weights %s on base %s\n", basename(x$weights), x$checkpoint))
   cat(sprintf("  %d presences, %d background; %d members of %d presences + %d background\n",

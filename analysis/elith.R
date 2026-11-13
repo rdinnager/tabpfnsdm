@@ -1,0 +1,60 @@
+## Project "elith": the Elith et al. (2020) benchmark (226 species, six regions).
+##   compute: classical models and default TabPFN, survey test, with a regression check against the scores the
+##            revision reported (which species differ, and whether the difference is expected);
+##   load:    the released classical and default-TabPFN scores.
+##   finetuned: the per-dataset, all-datasets and leave-one-out models always rescore (their weights retrain).
+## Factor predictors (vegsys, ontveg, age, toxicats, calc) are KEPT for every model, as in the submission;
+## the revision's classical runner had dropped them, so those regions' classical scores are expected to change.
+library(targets)
+for (f in list.files("R", pattern = "[.]R$", full.names = TRUE)) source(f)
+cfg <- analysis_config()
+tar_option_set(packages = "tabpfnsdm", error = "stop",
+               controller = if (cfg$run$workers > 1) crew::crew_controller_local(workers = cfg$run$workers,
+                                                                              seconds_idle = 60))
+ref <- function(f) file.path(cfg$paths$reference, f)
+
+base <- list(
+  tar_target(bundle_file, cfg$paths$disdat_bundle, format = "file"),
+  tar_target(disdat, load_disdat(bundle_file)),
+  tar_target(chunk_files, write_species_chunks(disdat, out_path(cfg, "elith", "chunks"), "disdat", cfg$run$chunk),
+             format = "file"),
+  tar_target(chunk_list, chunk_files),
+  tar_target(manifest, finetune_manifest(cfg))
+)
+
+computed <- list(
+  tar_target(classical, classical_species_list(readRDS(chunk_list), "disdat", unlist(cfg$run$classical),
+                                               regimes = "survey"),
+             pattern = map(chunk_list)),
+  tar_target(tabpfn_default, if (isTRUE(cfg$run$tabpfn))
+               tabpfn_species_list(readRDS(chunk_list), "disdat", regimes = "survey", device = cfg$run$tabpfn_device),
+             pattern = map(chunk_list), deployment = "main"),
+  tar_target(scores, rbind(classical, tabpfn_default)),
+  tar_target(scores_file, write_csv_atomic(scores, out_path(cfg, "elith", "scores.csv")), format = "file"),
+  ## ---- regression against the revision's reported per-species scores --------------------------------
+  tar_target(ref_classical, ref("classical/disdat.rds"), format = "file"),
+  tar_target(ref_tabpfn, ref("classical/disdat_tabpfn_default.rds"), format = "file"),
+  tar_target(current, current_disdat_scores(ref_classical, ref_tabpfn)),
+  tar_target(regression, elith_regression(scores, current[current$model %in% unique(scores$model), ])),
+  tar_target(regression_file, write_csv_atomic(regression, out_path(cfg, "elith", "regression.csv")), format = "file"),
+  tar_target(regression_summary, summarise_regression(regression)),
+  tar_target(regression_summary_file,
+             write_csv_atomic(regression_summary, out_path(cfg, "elith", "regression_summary.csv")), format = "file")
+)
+
+loaded <- list(
+  tar_target(scores_file, released_path(cfg, "elith", "scores.csv"), format = "file"),
+  tar_target(scores, read_csv_plain(scores_file))
+)
+
+finetuned <- if (isTRUE(cfg$run$finetuned)) list(
+  tar_target(weights_files, models_for_dataset(manifest, "disdat")$weights, format = "file"),
+  tar_target(finetuned_scores, {
+    weights_files
+    finetuned_species_list(readRDS(chunk_list), "disdat", manifest, cfg$run$tabpfn_device)
+  }, pattern = map(chunk_list), deployment = "main"),
+  tar_target(finetuned_file, write_csv_atomic(finetuned_scores, out_path(cfg, "elith", "finetuned_scores.csv")),
+             format = "file")
+)
+
+c(base, if (project_mode(cfg, "elith") == "compute") computed else loaded, finetuned)

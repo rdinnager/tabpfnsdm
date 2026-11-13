@@ -9,13 +9,14 @@ fit_tabpfn_sdm(
   background = NULL,
   predictors = NULL,
   checkpoint = "v3_default",
-  n_estimators = 16L,
+  n_estimators = if (balanced) 16L else 8L,
   n_background = NULL,
   categorical = NULL,
   device = "auto",
   seed = 32639L,
   response = "occ",
-  weights = NULL
+  weights = NULL,
+  balanced = TRUE
 )
 }
 \arguments{
@@ -32,7 +33,8 @@ the inputs share, except \code{occ}, \code{siteid}, \code{spid} and geometry col
 Defaults to \code{"v3_default"}, the TabPFN-3 checkpoint used for default TabPFN in the paper.
 \code{"auto"} is refused.}
 
-\item{n_estimators}{Number of ensemble members (balanced subsamples). The paper uses 16.}
+\item{n_estimators}{Number of ensemble members: balanced subsamples (the paper uses 16), or,
+with \code{balanced = FALSE}, TabPFN's own estimators (the paper's unbalanced run used 8).}
 
 \item{n_background}{Background points per member. \code{NULL} (the paper's setting) uses as
 many as there are presences. When there are fewer background points than that, every
@@ -53,6 +55,13 @@ the paper's runs). The ensemble is then exactly as for default TabPFN with the f
 network in it, as the paper scored its finetuned models. \code{checkpoint} must be the base the
 weights were trained from; files written by \code{\link[=finetune_tabpfn_sdm]{finetune_tabpfn_sdm()}} record it and a
 mismatch is an error, while the paper's own files record none (they came from \code{"v3_default"}).}
+
+\item{balanced}{\code{TRUE} (default TabPFN as the paper runs it). \code{FALSE} gives the unbalanced
+variant of the paper's sensitivity analysis (M5): TabPFN on the whole, unbalanced training
+table with its library settings, i.e. \code{n_estimators} (8) estimators over all rows, no
+balanced subsamples, no averaging of logits before the softmax, no \code{balance_probabilities},
+softmax temperature 0.9, \code{memory_saving_mode = TRUE} and TabPFN's automatic inference
+precision (the balanced ensemble uses float32).}
 }
 \value{
 An object of class \code{tabpfn_sdm_fit}.

@@ -1,0 +1,69 @@
+## The Elith et al. (2020) benchmark ("disdat"): reading the bundle and the regression check against the
+## scores the revision reported.
+
+#' The disdat bundle as species lists: list(train, test, source = region). Factors kept.
+load_disdat <- function(bundle) {
+  B <- readRDS(bundle)
+  keep <- which(!vapply(B$all_spec_train, is.null, logical(1)) & !vapply(B$all_spec_test, is.null, logical(1)))
+  sp <- lapply(keep, function(i) {
+    tr <- as.data.frame(B$all_spec_train[[i]]); te <- as.data.frame(B$all_spec_test[[i]])
+    drop <- intersect(c("siteid", "spid", "geometry", "geom"), names(tr))
+    tr <- tr[, setdiff(names(tr), drop), drop = FALSE]
+    te <- te[, setdiff(names(te), intersect(c("siteid", "spid", "geometry", "geom"), names(te))), drop = FALSE]
+    ## The bundle's categoricals are factors with the submitted pipeline's levels; keep those levels
+    ## (TabPFN sees their 0-based codes, so relevelling would change its input).
+    for (v in intersect(B$categoricalvars, names(tr))) {
+      if (!is.factor(tr[[v]])) {
+        lv <- sort(unique(c(as.character(tr[[v]]), as.character(te[[v]]))))
+        tr[[v]] <- factor(as.character(tr[[v]]), levels = lv)
+      }
+      te[[v]] <- factor(as.character(te[[v]]), levels = levels(tr[[v]]))
+    }
+    region <- toupper(sub("[0-9]+$", "", B$all_spec_names[i]))
+    ## GAM uses Elith et al.'s region formulas, as the submission did (Russell, 2026-11-12)
+    list(train = tr, test = te, source = "disdat", region = region,
+         gam_formula = tabpfnsdm::elith_gam_formula(region))
+  })
+  names(sp) <- B$all_spec_names[keep]
+  sp
+}
+
+#' Compare new per-species scores with the reported ones and say which species differ.
+#'
+#' `current` is long: species, model, metric, value. Regions with factor predictors (NSW, CAN, NZ,
+#' SWI) are expected to change for the classical models and default TabPFN: the revision's runners dropped the factors
+#' and this pipeline keeps them, as the submission did (Russell, 2026-11-12). Everything else should
+#' match to `tol`.
+elith_regression <- function(new, current, factor_regions = c("NSW", "CAN", "NZ", "SWI"), tol = 1e-6) {
+  new <- new[new$regime == "survey", c("species", "model", "metric", "value")]
+  names(new)[4] <- "new"
+  names(current)[names(current) == "value"] <- "current"
+  m <- merge(current[, c("species", "model", "metric", "current")], new, by = c("species", "model", "metric"),
+             all = TRUE)
+  m$region <- toupper(sub("[0-9]+$", "", m$species))
+  m$diff <- m$new - m$current
+  ## the revision's default-TabPFN runner used the same clean(), so it dropped the factors too
+  m$factors_restored <- m$region %in% factor_regions & m$model %in% c("rf", "maxnet", "gam", "mlp", "default")
+  m$status <- ifelse(is.na(m$new) & is.na(m$current), "both_missing",
+              ifelse(is.na(m$new), "missing_new",
+              ifelse(is.na(m$current), "missing_current",
+              ifelse(abs(m$diff) <= tol, "same",
+              ifelse(m$factors_restored, "changed_expected", "CHANGED")))))
+  m[order(m$status != "CHANGED", m$model, m$species, m$metric), ]
+}
+
+#' The reported disdat scores, long: from the revision's per-species result files.
+current_disdat_scores <- function(classical_file, tabpfn_file) {
+  rd <- function(f, model_from_family = TRUE) {
+    x <- readRDS(f)
+    x <- x[x$ok & x$.metric %in% c("roc_auc", "pr_auc", "miller_slope"), ]
+    data.frame(species = x$species, model = sub("^tabpfn_default$", "default", x$family),
+               metric = sub("^miller_slope$", "calibration_slope", x$.metric), value = x$.estimate)
+  }
+  rbind(rd(classical_file), rd(tabpfn_file))
+}
+
+summarise_regression <- function(reg) {
+  t <- as.data.frame(table(model = reg$model, status = reg$status))
+  t[t$Freq > 0, ]
+}

@@ -116,6 +116,20 @@ def test_reference_matches_tabpfn_postprocessing():
     assert np.allclose(theirs, ours, atol=1e-5)
 
 
+def test_unbalanced_classifier_settings():
+    if not HAS_TABPFN:
+        return
+    from tabpfnsdm.variants import MODEL_VARIANTS, _cache_dir
+
+    if not (_cache_dir() / MODEL_VARIANTS["v3_default"]).exists():
+        return
+    clf = ensemble.make_unbalanced_classifier(device="cpu")
+    assert clf.n_estimators == 8 and clf.softmax_temperature == 0.9
+    assert clf.balance_probabilities is False and clf.average_before_softmax is False
+    assert clf.memory_saving_mode is True and clf.inference_precision == "auto"
+    assert getattr(clf, "inference_config", None) in (None, {})
+
+
 if __name__ == "__main__":
     n = 0
     for name, fn in sorted(globals().items()):

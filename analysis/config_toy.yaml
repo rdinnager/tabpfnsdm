@@ -1,0 +1,29 @@
+# Smoke-test configuration: the toy release from tabpfnsdm::write_toy_benchmark(), everything on CPU.
+#   Rscript -e is not used; see README.md for the run script.
+paths:
+  benchmark: output_toy/benchmark
+  disdat_bundle: data/disdat_bundle.rds
+  reference: data/reference
+  released: data/released
+  weights: data/weights
+  output: output_toy
+modes:
+  corpus: compute
+  elith: compute
+  sage: load
+  reptiles: load
+  simulation: load
+  paper: compute
+run:
+  workers: 4
+  classical: [rf, maxnet, gam, mlp]
+  regimes: [survey, block]
+  tabpfn: true
+  tabpfn_device: cpu
+  finetuned: false
+  nsim: 50
+  chunk: 3
+finetunes:
+  survey_sources: [abmi, ausplots, czech, fithian, glc2023, naamp, neon, nwca, sebms, snapshot_usa,
+                   swiss, taiwan, uk, wcbs, wet_tropics, disdat, sage]
+  reptile_only: true

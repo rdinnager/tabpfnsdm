@@ -1,0 +1,18 @@
+corpus:
+  script: corpus.R
+  store: _targets/corpus
+elith:
+  script: elith.R
+  store: _targets/elith
+sage:
+  script: sage.R
+  store: _targets/sage
+reptiles:
+  script: reptiles.R
+  store: _targets/reptiles
+simulation:
+  script: simulation.R
+  store: _targets/simulation
+paper:
+  script: paper.R
+  store: _targets/paper

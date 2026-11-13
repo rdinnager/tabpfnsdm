@@ -13,7 +13,9 @@ compare_models(
   nsim = 1000L,
   level = 0.95,
   seed = 32639L,
-  ncpus = 1L
+  ncpus = 1L,
+  slopes = NULL,
+  log10_slopes = TRUE
 )
 }
 \arguments{
@@ -39,6 +41,12 @@ which was not run on the largest corpora; that model's mean then rests on fewer 
 \item{seed}{Seed set before the bootstrap.}
 
 \item{ncpus}{Cores for the bootstrap (uses \code{parallel = "snow"} when above 1).}
+
+\item{slopes}{Optional names of species-level covariate columns in \code{scores} (see the
+section on slopes).}
+
+\item{log10_slopes}{Take \code{log10} of the covariates before centring (the paper: \code{TRUE});
+rows with a non-positive or missing covariate are dropped.}
 }
 \value{
 A data frame of class \code{sdm_comparison}, one row per model then one per extra
@@ -46,7 +54,9 @@ contrast: \code{model} (or \code{contrast}), \code{n_species}, \code{n_corpora},
 (\code{mean_lo}, \code{mean_hi}), the difference from \code{reference} (\code{diff}, \code{diff_lo}, \code{diff_hi},
 \code{diff_p}) and \code{corpora_above_reference}, the number of corpora in which the model's
 mean paired difference from the reference is positive. The fitted model and the
-bootstrap draws are attached as attributes \code{fit} and \code{boot}.
+bootstrap draws are attached as attributes \code{fit} and \code{boot}. A \code{term} column says
+\code{"level"} for these rows and names the covariate for slope rows; the centring values are
+attribute \code{centre}.
 }
 \description{
 The paper's statistics for Table 1. One linear mixed model is fitted to the per-species
@@ -65,6 +75,25 @@ before the bootstrap. The two-sided p-value of a contrast is
 
 Fit one call per metric and evaluation regime, as the paper does.
 }
+\section{Slopes on species covariates (the paper's M4 analyses)}{
+
+With \code{slopes}, each named species-level covariate (e.g. presence count, range extent) enters
+as a per-model slope with dataset-level and dataset-by-model random slopes,
+
+`value ~ 0 + model + model:x + (1 | corpus) + (0 + x | corpus) + (1 | corpus:species)
+\itemize{
+\item (1 | corpus:model) + (0 + x | corpus:model)`
+}
+
+(one \code{x} term per covariate), with every covariate \code{log10}-transformed (if \code{log10_slopes})
+and centred at its mean over species. The \code{term = "level"} rows then give each model's
+score at the centre, and one block of rows per covariate gives each model's slope (\code{mean})
+and its difference from the reference model's slope (\code{diff}), per unit of the transformed
+covariate (per tenfold change on the log scale). Random slopes are uncorrelated with the
+intercepts, as in the paper. The paper's first M4 fit used \code{slopes = "n_pres"} with default
+TabPFN as reference; the second used \code{c("n_pres", "extent_km2")} with random forest.
+}
+
 \examples{
 if (requireNamespace("lme4", quietly = TRUE)) {
   set.seed(1)

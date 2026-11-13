@@ -44,6 +44,24 @@ test_that("the GAM formula follows the paper's basis-size rule", {
   expect_equal(deparse1(sdm_gam_formula(few)), "occ ~ s(a, k = 3) + g")
 })
 
+test_that("a fixed GAM formula replaces the automatic one; Elith et al.'s region formulas", {
+  skip_if_not_installed("mgcv")
+  expect_equal(elith_gam_formula("nz"),
+               paste("occ ~ s(deficit) + s(hillshade) + s(mas) + s(mat) + s(r2pet) + s(slope) + s(sseas) +",
+                     "s(tseas) + s(vpd) + age"))
+  expect_match(elith_gam_formula("NSW"), "s(topo) + soilfert + disturb + vegsys", fixed = TRUE)
+  expect_false(grepl("toxicats", elith_gam_formula("NZ")))
+  expect_error(elith_gam_formula("XX"), "Unknown")
+  fit <- fit_comparators(sp$train, models = "gam", gam_formula = "occ ~ s(bio1) + bio2")
+  expect_equal(deparse1(stats::formula(fit$fits$gam)), "occ ~ s(bio1) + bio2")
+  ref <- withr::with_seed(32639L, {
+    dd <- sp$train; dd$occ <- as.numeric(dd$occ == 1 | dd$occ == "yes")
+    wt <- ifelse(dd$occ == 1, 1, sum(dd$occ == 1) / sum(dd$occ == 0))
+    mgcv::gam(occ ~ s(bio1) + bio2, data = dd, family = binomial(), weights = wt, method = "REML")
+  })
+  expect_equal(predict(fit, sp$test)$gam, as.numeric(predict(ref, sp$test, type = "response")), tolerance = 1e-8)
+})
+
 test_that("rows with missing predictors are dropped in training and NA in prediction", {
   skip_if_not_installed("randomForest")
   d <- sp$train

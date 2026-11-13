@@ -61,14 +61,40 @@ def make_classifier(subsample_indices, checkpoint=DEFAULT_CHECKPOINT, device="au
     return clf
 
 
+def make_unbalanced_classifier(n_estimators=8, checkpoint=DEFAULT_CHECKPOINT, device="auto",
+                               seed=DEFAULT_SEED, cat_indices=None):
+    """The paper's unbalanced sensitivity run (M5): TabPFN's own ensemble over the whole,
+    unbalanced table, as run_tabpfn_local_variant() configured it: no subsample index sets,
+    no averaging before the softmax, no probability balancing, softmax temperature 0.9,
+    memory_saving_mode on, and TabPFN's automatic inference precision."""
+    from tabpfn import TabPFNClassifier
+
+    clf = TabPFNClassifier(
+        model_path=resolve_checkpoint(checkpoint),
+        n_estimators=int(n_estimators),
+        softmax_temperature=0.9,
+        balance_probabilities=False,
+        average_before_softmax=False,
+        ignore_pretraining_limits=True,
+        memory_saving_mode=True,
+        device=device,
+        random_state=int(seed),
+    )
+    if cat_indices is not None and len(cat_indices) > 0:
+        clf.categorical_features_indices = [int(i) for i in cat_indices]
+    return clf
+
+
 def fit_balanced_ensemble(X_train, y_train, subsample_indices, cat_indices=None,
                           checkpoint=DEFAULT_CHECKPOINT, device="auto", seed=DEFAULT_SEED,
-                          weights=None):
+                          weights=None, balanced=True, n_estimators=None):
     """Build and fit the classifier once, for many calls to ``predict_presence``.
 
     ``weights``: a finetuned weights file (from ``finetune()`` or the paper's runs); the
     ensemble is then exactly as for default TabPFN with the finetuned network in it, as
     ``run_tabpfn_ss_finetuned()`` did. ``checkpoint`` must be the base it was trained from.
+    ``balanced=False`` builds the unbalanced variant instead (``make_unbalanced_classifier``,
+    ``n_estimators`` estimators, default 8); ``subsample_indices`` is then ignored.
     """
     if weights is not None:
         from .finetuning import native_checkpoint
@@ -78,8 +104,12 @@ def fit_balanced_ensemble(X_train, y_train, subsample_indices, cat_indices=None,
     y_train = np.asarray(y_train, dtype=np.int64)
     if set(np.unique(y_train).tolist()) != {0, 1}:
         raise ValueError("y_train must contain both 0 (background) and 1 (presence)")
-    clf = make_classifier(subsample_indices, checkpoint=checkpoint, device=device, seed=seed,
-                          cat_indices=cat_indices)
+    if balanced:
+        clf = make_classifier(subsample_indices, checkpoint=checkpoint, device=device, seed=seed,
+                              cat_indices=cat_indices)
+    else:
+        clf = make_unbalanced_classifier(n_estimators or 8, checkpoint=checkpoint, device=device,
+                                         seed=seed, cat_indices=cat_indices)
     clf.fit(X_train, y_train)
     return clf
 

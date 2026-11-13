@@ -15,6 +15,21 @@
 #'
 #' Fit one call per metric and evaluation regime, as the paper does.
 #'
+#' @section Slopes on species covariates (the paper's M4 analyses):
+#' With `slopes`, each named species-level covariate (e.g. presence count, range extent) enters
+#' as a per-model slope with dataset-level and dataset-by-model random slopes,
+#'
+#' `value ~ 0 + model + model:x + (1 | corpus) + (0 + x | corpus) + (1 | corpus:species)
+#'  + (1 | corpus:model) + (0 + x | corpus:model)`
+#'
+#' (one `x` term per covariate), with every covariate `log10`-transformed (if `log10_slopes`)
+#' and centred at its mean over species. The `term = "level"` rows then give each model's
+#' score at the centre, and one block of rows per covariate gives each model's slope (`mean`)
+#' and its difference from the reference model's slope (`diff`), per unit of the transformed
+#' covariate (per tenfold change on the log scale). Random slopes are uncorrelated with the
+#' intercepts, as in the paper. The paper's first M4 fit used `slopes = "n_pres"` with default
+#' TabPFN as reference; the second used `c("n_pres", "extent_km2")` with random forest.
+#'
 #' @param scores A data frame with one row per corpus, species and model, and columns
 #'   `corpus`, `species`, `model` and `value` (one metric, e.g. ROC-AUC).
 #' @param reference The model every other model is compared with (default TabPFN in the paper).
@@ -29,12 +44,18 @@
 #' @param level Confidence level of the intervals.
 #' @param seed Seed set before the bootstrap.
 #' @param ncpus Cores for the bootstrap (uses `parallel = "snow"` when above 1).
+#' @param slopes Optional names of species-level covariate columns in `scores` (see the
+#'   section on slopes).
+#' @param log10_slopes Take `log10` of the covariates before centring (the paper: `TRUE`);
+#'   rows with a non-positive or missing covariate are dropped.
 #' @return A data frame of class `sdm_comparison`, one row per model then one per extra
 #'   contrast: `model` (or `contrast`), `n_species`, `n_corpora`, `mean` and its interval
 #'   (`mean_lo`, `mean_hi`), the difference from `reference` (`diff`, `diff_lo`, `diff_hi`,
 #'   `diff_p`) and `corpora_above_reference`, the number of corpora in which the model's
 #'   mean paired difference from the reference is positive. The fitted model and the
-#'   bootstrap draws are attached as attributes `fit` and `boot`.
+#'   bootstrap draws are attached as attributes `fit` and `boot`. A `term` column says
+#'   `"level"` for these rows and names the covariate for slope rows; the centring values are
+#'   attribute `centre`.
 #' @seealso [score_sdm()]
 #' @export
 #' @examples
@@ -47,13 +68,25 @@
 #'   compare_models(d, nsim = 50)
 #' }
 compare_models <- function(scores, reference = "default", contrasts = NULL, complete = TRUE,
-                           optional = NULL, nsim = 1000L, level = 0.95, seed = 32639L, ncpus = 1L) {
+                           optional = NULL, nsim = 1000L, level = 0.95, seed = 32639L, ncpus = 1L,
+                           slopes = NULL, log10_slopes = TRUE) {
   .need("lme4", "joint model")
-  need <- c("corpus", "species", "model", "value")
+  need <- c("corpus", "species", "model", "value", slopes)
   miss <- setdiff(need, names(scores))
   if (length(miss)) stop("`scores` lacks columns: ", paste(miss, collapse = ", "), call. = FALSE)
   d <- as.data.frame(scores)[, need]
   d <- d[is.finite(d$value), , drop = FALSE]
+  ## syntactic names for the formula (paste0("x", integer(0)) would be "x", hence the guard)
+  sv <- if (length(slopes)) paste0("x", seq_along(slopes)) else character(0)
+  centre <- stats::setNames(numeric(0), character(0))
+  if (length(slopes)) {
+    for (k in seq_along(slopes)) {
+      v <- as.numeric(d[[slopes[k]]])
+      if (log10_slopes) v <- ifelse(is.finite(v) & v > 0, log10(v), NA_real_)
+      d[[sv[k]]] <- v
+    }
+    d <- d[stats::complete.cases(d[, sv, drop = FALSE]), , drop = FALSE]
+  }
   d$corpus <- as.character(d$corpus)
   d$species <- as.character(d$species)
   d$model <- as.character(d$model)
@@ -76,8 +109,22 @@ compare_models <- function(scores, reference = "default", contrasts = NULL, comp
   d$corpus <- factor(d$corpus)
   d$cs <- interaction(d$corpus, d$species, drop = TRUE)
   d$cm <- interaction(d$corpus, d$model, drop = TRUE)
-  fit <- lme4::lmer(value ~ 0 + model + (1 | corpus) + (1 | cs) + (1 | cm), data = d, REML = TRUE,
-                    control = lme4::lmerControl(optimizer = "bobyqa", calc.derivs = FALSE))
+  if (length(slopes)) {
+    sp1 <- d[!duplicated(d$cs), sv, drop = FALSE]  # centre over species, not rows
+    for (k in seq_along(sv)) {
+      centre[slopes[k]] <- mean(sp1[[sv[k]]])
+      d[[sv[k]]] <- d[[sv[k]]] - centre[[slopes[k]]]
+    }
+  }
+  ## (with no slopes sv is empty, and paste0("model:", character(0)) would still give "model:")
+  sl <- function(fmt) if (length(sv)) sprintf(fmt, sv) else character(0)
+  rhs <- c("0 + model", sl("model:%s"), "(1 | corpus)", sl("(0 + %s | corpus)"),
+           "(1 | cs)", "(1 | cm)", sl("(0 + %s | cm)"))
+  form <- stats::as.formula(paste("value ~", paste(rhs, collapse = " + ")))
+  ## The formula is inlined into the call: lme4 evaluates a formula passed as a variable in a frame
+  ## where it may not exist ("object not found" from mkFormula).
+  ctrl <- lme4::lmerControl(optimizer = "bobyqa", calc.derivs = FALSE)
+  fit <- eval(bquote(lme4::lmer(.(form), data = d, REML = TRUE, control = ctrl)))
   fe <- lme4::fixef(fit)
   names(fe) <- sub("^model", "", names(fe))
   bt <- .with_seed(seed, lme4::bootMer(fit, \(m) lme4::fixef(m), nsim = nsim, type = "parametric",
@@ -113,6 +160,7 @@ compare_models <- function(scores, reference = "default", contrasts = NULL, comp
   })
   out <- do.call(rbind, rows)
   out$contrast <- ifelse(out$model == reference, NA_character_, paste(out$model, "-", reference))
+  out$term <- "level"
 
   if (length(contrasts)) {
     nms <- names(contrasts) %||% rep("", length(contrasts))
@@ -129,9 +177,26 @@ compare_models <- function(scores, reference = "default", contrasts = NULL, comp
                  diff_p = pval(dv), corpora_above_reference = above(cc[1], cc[2]),
                  contrast = if (nzchar(nms[i])) nms[i] else paste(cc[1], "-", cc[2]))
     })
-    out <- rbind(out, do.call(rbind, extra))
+    extra <- do.call(rbind, extra)
+    extra$term <- "level"
+    out <- rbind(out, extra)
+  }
+  for (k in seq_along(slopes)) {
+    nm <- function(m) paste0(m, ":", sv[k])
+    srows <- lapply(models, function(m) {
+      isref <- m == reference
+      dv <- B[, nm(m)] - B[, nm(reference)]
+      data.frame(model = m, n_species = sum(d$model == m), n_corpora = length(unique(d$corpus[d$model == m])),
+                 mean = unname(fe[nm(m)]), mean_lo = q(B[, nm(m)], a), mean_hi = q(B[, nm(m)], 1 - a),
+                 diff = unname(fe[nm(m)] - fe[nm(reference)]),
+                 diff_lo = if (isref) NA_real_ else q(dv, a), diff_hi = if (isref) NA_real_ else q(dv, 1 - a),
+                 diff_p = if (isref) NA_real_ else pval(dv), corpora_above_reference = NA_integer_,
+                 contrast = if (isref) NA_character_ else paste(m, "-", reference), term = slopes[k])
+    })
+    out <- rbind(out, do.call(rbind, srows))
   }
   rownames(out) <- NULL
+  attr(out, "centre") <- centre
   attr(out, "fit") <- fit
   attr(out, "boot") <- B
   attr(out, "reference") <- reference
@@ -143,7 +208,7 @@ compare_models <- function(scores, reference = "default", contrasts = NULL, comp
 print.sdm_comparison <- function(x, digits = 3, ...) {
   cat(sprintf("Joint mixed model, %d bootstrap draws; differences from \"%s\"\n",
               nrow(attr(x, "boot")), attr(x, "reference")))
-  y <- as.data.frame(unclass(x))[, c("contrast", "model", "n_species", "n_corpora", "mean", "mean_lo",
+  y <- as.data.frame(unclass(x))[, c("term", "contrast", "model", "n_species", "n_corpora", "mean", "mean_lo",
                                      "mean_hi", "diff", "diff_lo", "diff_hi", "diff_p",
                                      "corpora_above_reference")]
   num <- vapply(y, is.double, logical(1))

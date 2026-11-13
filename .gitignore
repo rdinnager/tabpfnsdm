@@ -19,6 +19,8 @@ data/
 results/
 _targets/
 analysis/_targets*/
+analysis/output/
+analysis/output_toy/
 *.rds
 *.parquet
 *.ckpt
