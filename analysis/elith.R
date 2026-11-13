@@ -12,16 +12,23 @@
 library(targets)
 for (f in list.files("R", pattern = "[.]R$", full.names = TRUE)) source(f)
 cfg <- analysis_config()
-regimes <- unlist(cfg$run$elith_regimes %||% c("survey", "holdout_random", "holdout_spatial"))
+regimes <- unlist(cfg$run$elith_regimes %||% c("survey", "block", "holdout_random", "holdout_spatial"))
 tar_option_set(packages = "tabpfnsdm", error = "stop",
                controller = if (cfg$run$workers > 1) crew::crew_controller_local(workers = cfg$run$workers,
                                                                               seconds_idle = 60))
 ref <- function(f) file.path(cfg$paths$reference, f)
 
+## The benchmark is built from the raw data in the disdat package (about a minute); the version is a target so a
+## new disdat release rebuilds it.
+has_bundle <- nzchar(cfg$paths$disdat_bundle %||% "") && file.exists(cfg$paths$disdat_bundle) &&
+  nzchar(cfg$paths$disdat_coords %||% "") && file.exists(cfg$paths$disdat_coords)
 base <- list(
-  tar_target(bundle_file, cfg$paths$disdat_bundle, format = "file"),
-  tar_target(coords_file, cfg$paths$disdat_coords, format = "file"),
-  tar_target(disdat, load_disdat(bundle_file, coords_file)),
+  tar_target(disdat_version, as.character(utils::packageVersion("disdat")), cue = tar_cue("always")),
+  tar_target(disdat_built, {disdat_version; tabpfnsdm::build_disdat_benchmark()}),
+  tar_target(disdat, disdat_species(disdat_built)),
+  ## check against the bundle the revision used, when it is available (it is not part of the release)
+  if (has_bundle) tar_target(bundle_check,
+                             disdat_check_bundle(disdat_built, cfg$paths$disdat_bundle, cfg$paths$disdat_coords)),
   tar_target(chunk_files, write_species_chunks(disdat, out_path(cfg, "elith", "chunks"), "disdat", cfg$run$chunk),
              format = "file"),
   tar_target(chunk_list, chunk_files),
@@ -30,10 +37,11 @@ base <- list(
 
 computed <- list(
   tar_target(classical, classical_species_list(readRDS(chunk_list), "disdat", unlist(cfg$run$classical),
-                                               regimes = regimes),
+                                               regimes = regimes, site_dir = sites_dir(cfg, "elith")),
              pattern = map(chunk_list)),
   tar_target(tabpfn_default, if (isTRUE(cfg$run$tabpfn))
-               tabpfn_species_list(readRDS(chunk_list), "disdat", regimes = regimes, device = cfg$run$tabpfn_device),
+               tabpfn_species_list(readRDS(chunk_list), "disdat", regimes = regimes, device = cfg$run$tabpfn_device,
+                                   site_dir = sites_dir(cfg, "elith")),
              pattern = map(chunk_list), deployment = "main"),
   tar_target(scores, rbind(classical, tabpfn_default)),
   tar_target(scores_file, write_csv_atomic(scores, out_path(cfg, "elith", "scores.csv")), format = "file"),
@@ -57,10 +65,11 @@ finetuned <- if (isTRUE(cfg$run$finetuned)) list(
   tar_target(weights_files, models_for_dataset(manifest, "disdat")$weights, format = "file"),
   tar_target(finetuned_scores, {
     weights_files
-    finetuned_species_list(readRDS(chunk_list), "disdat", manifest, cfg$run$tabpfn_device)
+    finetuned_species_list(readRDS(chunk_list), "disdat", manifest, cfg$run$tabpfn_device, regimes = regimes,
+                           site_dir = sites_dir(cfg, "elith"))
   }, pattern = map(chunk_list), deployment = "main"),
   tar_target(finetuned_file, write_csv_atomic(finetuned_scores, out_path(cfg, "elith", "finetuned_scores.csv")),
              format = "file")
 )
 
-c(base, if (project_mode(cfg, "elith") == "compute") computed else loaded, finetuned)
+Filter(Negate(is.null), c(base, if (project_mode(cfg, "elith") == "compute") computed else loaded, finetuned))

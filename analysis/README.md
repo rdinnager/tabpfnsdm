@@ -6,11 +6,11 @@ when its own inputs change:
 | Project | Inputs | What it does |
 |---|---|---|
 | `corpus` | the 15 corpora of the survey benchmark release | data-contract check; classical models and default TabPFN on the survey test, block CV and the random and spatial presence-background hold-outs (`tabpfnsdm::holdout_splits()`, block size chosen per species); finetuned models when their weights exist |
-| `elith` | the Elith et al. (2020) benchmark | classical models and default TabPFN on the survey test and on the same random and spatial hold-outs as the corpora, with a regression check against the reported survey scores; finetuned models |
-| `sage` | SAGE as distributed | released default-TabPFN and DeepSDM results; finetuned models rescored |
-| `reptiles` | reptile range-map corpus (validation only) | released default TabPFN; reptile-only and all-datasets finetunes rescored |
-| `simulation` | the simulator | released results |
-| `paper` | the other projects' score files | Table 1 (joint mixed model) and `numbers.csv`, every number the text quotes |
+| `elith` | the `disdat` R package (Elith et al. 2020) | the 226-species benchmark built from the raw package data (`tabpfnsdm::build_disdat_benchmark()`, identical to the data the paper used); classical models and default TabPFN on the survey test, block CV and the same random and spatial hold-outs as the corpora, with a regression check against the reported survey scores; finetuned models |
+| `sage` | the user's download of SAGE's data (Zenodo 21297133; HDF5, keep it on local disk) | the 300-species SAGE corpus built from the raw files (a finetuning source; scored like the corpora); SAGE's own benchmark, all 5,771 species trained with SAGE's own draws and scored with SAGE's evaluator ported to R, default and finetuned TabPFN against the DeepSDM's predictions; macro, by-records and slope comparisons |
+| `reptiles` | the user's GBIF reptile records and expert range polygons (licensed; validation only) | the corpus built from raw downloads (thinning, CHELSA extraction, 800 species, 600/200 split, range-labelled test halves); default TabPFN and the reptile-only and all-datasets finetunes on the 196 held-out species; the records' coordinates as the simulation's effort points |
+| `simulation` | CHELSA V2.1 bioclim layers and DEM, a WorldClim layer, and the reptile records (from `reptiles`) | the landscape simulator (`tabpfnsdm::simulate_species_set()`): window pools, training and evaluation species under a radial and an empirical effort bias, TabPFN finetuned on the simulated species, default and finetuned TabPFN scored on the biased hold-out and the survey, and the difference-in-differences by bias level. The CHELSA stack (~49 GB in memory), the finetune and the scoring are slow steps; `simulation: toy: true` runs it all on a synthetic landscape |
+| `paper` | the other projects' score files, species data (chunk files) and per-site survey predictions | every table, figure and quoted number of the paper and Supplement: Table 1 and Figure 2, hold-out vs survey, block-CV cost, sample size and extent (M4), calibration and reliability, where finetuning helps, blanketing, recording effort, tuned RF, unbalanced TabPFN, deep SDMs, SAGE, reptiles, simulation, timing; `numbers.csv` holds every number with an id. All fast (CPU) |
 
 ## Settings
 
@@ -23,6 +23,15 @@ config file itself by `TABPFNSDM_CONFIG`. In `load` mode a project reads the rel
 All 37 finetuned models retrain for the rerun (`finetune_manifest()`): one per survey source (17), one on all 17,
 one leaving each out (17), one block-CV-trained on all 17, and one on the reptiles. Each dataset's finetuned scores
 depend on its own per-dataset model, the all-datasets model and its leave-one-out model.
+
+## Slow steps
+
+Every result computes from data, but some steps take hours or a GPU: loading the global CHELSA stack, finetuning
+TabPFN, scoring TabPFN on the full corpora and on SAGE's 5,771 species, the deep SDMs, tuning random forests. These
+are guarded: they stop with a message naming where they are normally run unless slow steps are allowed
+(`run: allow_slow: true` in the configuration, or `TABPFNSDM_ALLOW_SLOW=true`). A guarded step whose output is already
+built is not rerun. Each slow step has a reduced twin, run by the test suite or the toy configuration
+(`config_toy.yaml`: synthetic data, tiny models, CPU), so its code is exercised even when the full step is not.
 
 ## Running
 

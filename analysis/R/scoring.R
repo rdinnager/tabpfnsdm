@@ -1,10 +1,28 @@
 ## Fitting and scoring species, shared by the corpus, elith, sage and reptiles projects.
 ## Long format throughout: corpus, species, regime, model, metric, value.
 
-long_scores <- function(corpus, species, regime, model, truth, pred) {
+long_scores <- function(corpus, species, regime, model, truth, pred, secs = NA_real_, n_train = NA_integer_) {
   s <- tabpfnsdm::score_sdm(truth, pred)
   data.frame(corpus = corpus, species = species, regime = regime, model = model,
-             metric = s$.metric, value = s$.estimate, n_sites = sum(!is.na(pred)))
+             metric = s$.metric, value = s$.estimate, n_sites = sum(!is.na(pred)),
+             secs = secs, n_train = n_train)
+}
+
+#' Per-site survey predictions of one species and model, one small file each (temp file, then rename), for
+#' the paper's reliability diagrams and recording-effort analysis. `site` is the row of the species' survey
+#' table, so coordinates join from the species data. Self-contained: shipped to the TabPFN process too.
+write_site_preds <- function(dir, corpus, species, model, truth, pred) {
+  if (is.null(dir)) return(invisible(NULL))
+  dir.create(dir, recursive = TRUE, showWarnings = FALSE)
+  y <- as.character(truth)
+  d <- data.frame(corpus = corpus, species = species, model = model, site = seq_along(pred),
+                  y = as.integer(y %in% c("1", "yes", "TRUE", "present")), p = as.numeric(pred))
+  f <- file.path(dir, sprintf("%s__%s__%s.rds", corpus, gsub("[^A-Za-z0-9_.-]", "_", species), model))
+  tmp <- paste0(f, ".tmp")
+  saveRDS(d, tmp)
+  if (!file.exists(tmp) || file.size(tmp) == 0) stop("empty write: ", tmp)
+  file.rename(tmp, f)
+  invisible(f)
 }
 
 #' Training and test rows of one species under a regime, or NULL when the regime cannot be built:
@@ -18,6 +36,8 @@ long_scores <- function(corpus, species, regime, model, truth, pred) {
 regime_split <- function(sp, name, regime) {
   switch(regime,
     survey = list(train = sp$train, test = sp$test),
+    ## simulated species: the biased hold-out drawn by the simulator
+    holdout_biased = if (is.null(sp$holdout)) NULL else list(train = sp$train, test = sp$holdout),
     block = {
       ## the fold the paper scores for a species under block CV (one fold, chosen by species name)
       f <- if (is.null(sp$train_xy) || is.null(sp$test_xy)) NULL else
@@ -36,7 +56,7 @@ regime_split <- function(sp, name, regime) {
 #' Classical models on one species, for each regime (see regime_split()). Factor predictors are kept
 #' (as in the submission).
 classical_species <- function(sp, name, corpus, models, regimes = c("survey", "block"), seed = 32639L,
-                              rng_kind = "L'Ecuyer-CMRG") {
+                              rng_kind = "L'Ecuyer-CMRG", site_dir = NULL) {
   ## The revision's classical runner fitted inside furrr with `seed = 32639`, which switches each worker to
   ## the L'Ecuyer-CMRG generator; set.seed(32639) then gives a different stream than under R's default
   ## Mersenne-Twister. Using the same generator reproduces its RF scores exactly (checked on awt01).
@@ -52,27 +72,37 @@ classical_species <- function(sp, name, corpus, models, regimes = c("survey", "b
     for (m in models) {
       ## sp$gam_formula: a fixed GAM formula for the dataset (Elith et al.'s region formulas on disdat);
       ## NULL gives the automatic formula.
+      ## secs: fitting the species and predicting its test rows, as the paper's timing (S17)
+      t0 <- proc.time()[["elapsed"]]
       fit <- tryCatch(tabpfnsdm::fit_comparators(tr, models = m, seed = seed, gam_formula = sp$gam_formula),
                       error = function(e) { message(corpus, "/", name, " ", rg, " ", m, ": ", conditionMessage(e)); NULL })
       out[[length(out) + 1L]] <- if (is.null(fit)) {
         data.frame(corpus = corpus, species = name, regime = rg, model = m,
-                   metric = c("roc_auc", "pr_auc", "calibration_slope"), value = NA_real_, n_sites = 0L)
-      } else long_scores(corpus, name, rg, m, te$occ, predict(fit, te)[[m]])
+                   metric = c("roc_auc", "pr_auc", "calibration_slope"), value = NA_real_, n_sites = 0L,
+                   secs = NA_real_, n_train = nrow(tr))
+      } else {
+        pr <- predict(fit, te)[[m]]
+        if (rg == "survey") write_site_preds(site_dir, corpus, name, m, te$occ, pr)
+        long_scores(corpus, name, rg, m, te$occ, pr, secs = proc.time()[["elapsed"]] - t0, n_train = nrow(tr))
+      }
     }
   }
   if (length(out)) do.call(rbind, out) else NULL
 }
 
-classical_species_list <- function(species, corpus, models, regimes = c("survey", "block"), seed = 32639L) {
-  r <- lapply(names(species), \(s) classical_species(species[[s]], s, corpus, models, regimes, seed))
+classical_species_list <- function(species, corpus, models, regimes = c("survey", "block"), seed = 32639L,
+                                   site_dir = NULL) {
+  r <- lapply(names(species), \(s) classical_species(species[[s]], s, corpus, models, regimes, seed,
+                                                     site_dir = site_dir))
   do.call(rbind, r)
 }
 
 #' Default (or finetuned / unbalanced) TabPFN on a list of species, in a fresh R process: Python's
 #' PyTorch and R's torch (the MLP) cannot share one process on Windows.
 tabpfn_species_list <- function(species, corpus, regimes = c("survey", "block"), device = "auto",
-                                model = "default", weights = NULL, balanced = TRUE) {
-  callr::r(function(species, corpus, regimes, device, model, weights, balanced, split_fun, long_fun) {
+                                model = "default", weights = NULL, balanced = TRUE, site_dir = NULL) {
+  callr::r(function(species, corpus, regimes, device, model, weights, balanced, split_fun, long_fun, site_dir,
+                    site_fun) {
     out <- list()
     for (s in names(species)) {
       sp <- species[[s]]
@@ -80,13 +110,18 @@ tabpfn_species_list <- function(species, corpus, regimes = c("survey", "block"),
         sx <- split_fun(sp, s, rg)
         if (is.null(sx)) next
         tr <- sx$train; te <- sx$test
+        t0 <- proc.time()[["elapsed"]]
         fit <- tabpfnsdm::fit_tabpfn_sdm(tr, device = device, weights = weights, balanced = balanced)
-        out[[length(out) + 1L]] <- long_fun(corpus, s, rg, model, te$occ, predict(fit, te))
+        pr <- predict(fit, te)
+        if (rg == "survey") site_fun(site_dir, corpus, s, model, te$occ, pr)
+        out[[length(out) + 1L]] <- long_fun(corpus, s, rg, model, te$occ, pr,
+                                            secs = proc.time()[["elapsed"]] - t0, n_train = nrow(tr))
       }
     }
     do.call(rbind, out)
   }, args = list(species = species, corpus = corpus, regimes = regimes, device = device, model = model,
-                 weights = weights, balanced = balanced, split_fun = regime_split, long_fun = long_scores),
+                 weights = weights, balanced = balanced, split_fun = regime_split, long_fun = long_scores,
+                 site_dir = site_dir, site_fun = write_site_preds),
   env = c(callr::rcmd_safe_env(), RETICULATE_PYTHON = Sys.getenv("RETICULATE_PYTHON"),
           R_LIBS = Sys.getenv("R_LIBS")), timeout = 7 * 24 * 3600)
 }

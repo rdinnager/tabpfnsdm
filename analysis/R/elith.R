@@ -1,6 +1,39 @@
 ## The Elith et al. (2020) benchmark ("disdat"): reading the bundle and the regression check against the
 ## scores the revision reported.
 
+#' The benchmark built from the raw disdat package (tabpfnsdm::build_disdat_benchmark()) as species lists:
+#' list(train, test, train_xy, test_xy, source, region, gam_formula).
+disdat_species <- function(built) {
+  sp <- lapply(seq_along(built$species), function(i) {
+    s <- built$species[i]
+    list(train = built$train[[s]], test = built$test[[s]], train_xy = built$train_xy[[s]],
+         test_xy = built$test_xy[[s]], source = "disdat", region = built$region[i],
+         gam_formula = tabpfnsdm::elith_gam_formula(built$region[i]))
+  })
+  names(sp) <- built$species
+  sp
+}
+
+#' Check the raw-data build against the bundle the revision used (its recipe-baked tables and coordinate
+#' sidecar). Returns one row per species; every column TRUE when the two agree to 1e-10.
+disdat_check_bundle <- function(built, bundle, coords) {
+  B <- readRDS(bundle); C <- readRDS(coords)
+  f <- function(a, b) isTRUE(all.equal(as.data.frame(a), as.data.frame(b), tolerance = 1e-10,
+                                       check.attributes = FALSE))
+  res <- lapply(seq_along(B$all_spec_names), function(i) {
+    s <- B$all_spec_names[[i]]
+    data.frame(species = s, built = s %in% built$species,
+               train = s %in% built$species && f(B$all_spec_train[[i]], built$train[[s]]),
+               test = s %in% built$species && f(B$all_spec_test[[i]], built$test[[s]]),
+               coords = s %in% built$species && !is.null(C[[s]]) && f(C[[s]]$train, built$train_xy[[s]]) &&
+                 f(C[[s]]$test[, c("lon", "lat")], built$test_xy[[s]][, c("lon", "lat")]))
+  })
+  res <- do.call(rbind, res)
+  if (!all(unlist(res[, -1]))) warning("the raw-data disdat build differs from the bundle for ",
+                                       sum(!apply(res[, -1], 1, all)), " species")
+  res
+}
+
 #' The disdat bundle as species lists: list(train, test, train_xy, test_xy, source, region, gam_formula).
 #' Factors kept. `coords` is the coordinates sidecar (by species: train = lon/lat per training row,
 #' test = site/lon/lat per survey site, in the bundle's row order); coordinates are used only to cut the

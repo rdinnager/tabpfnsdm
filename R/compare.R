@@ -200,6 +200,7 @@ compare_models <- function(scores, reference = "default", contrasts = NULL, comp
   attr(out, "fit") <- fit
   attr(out, "boot") <- B
   attr(out, "reference") <- reference
+  attr(out, "log10_slopes") <- log10_slopes
   class(out) <- c("sdm_comparison", "data.frame")
   out
 }

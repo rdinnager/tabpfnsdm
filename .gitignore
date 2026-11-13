@@ -53,3 +53,6 @@ __pycache__/
 # Windows device-name artefact on Drive
 /nul
 ~nul
+
+# testthat snapshots of failing tests
+tests/testthat/_problems/

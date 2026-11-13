@@ -17,6 +17,12 @@ analysis_config <- function(file = Sys.getenv("TABPFNSDM_CONFIG", "config.yaml")
     v <- Sys.getenv(paste0("TABPFNSDM_MODE_", toupper(p)))
     if (nzchar(v)) cfg$modes[[p]] <- v
   }
+  sim_env <- c(chelsa_dir = "TABPFNSDM_CHELSA_DIR", chelsa_dem = "TABPFNSDM_CHELSA_DEM",
+               worldclim_5m = "TABPFNSDM_WORLDCLIM_5M", effort_points = "TABPFNSDM_EFFORT_POINTS")
+  for (k in names(sim_env)) {
+    v <- Sys.getenv(sim_env[[k]])
+    if (nzchar(v)) cfg$simulation[[k]] <- v
+  }
   if (nzchar(Sys.getenv("TABPFNSDM_TABPFN_DEVICE"))) cfg$run$tabpfn_device <- Sys.getenv("TABPFNSDM_TABPFN_DEVICE")
   if (nzchar(Sys.getenv("TABPFNSDM_RUN_TABPFN"))) cfg$run$tabpfn <- as.logical(Sys.getenv("TABPFNSDM_RUN_TABPFN"))
   cfg

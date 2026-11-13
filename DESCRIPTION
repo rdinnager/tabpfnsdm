@@ -26,8 +26,11 @@ Imports:
     terra,
     utils
 Suggests:
+    arrow,
     callr,
+    data.table,
     dials,
+    disdat,
     dplyr,
     lme4,
     maxnet,
@@ -37,7 +40,9 @@ Suggests:
     pkgload,
     randomForest,
     recipes,
+    rhdf5,
     rsample,
+    sf,
     testthat (>= 3.0.0),
     torch,
     withr,

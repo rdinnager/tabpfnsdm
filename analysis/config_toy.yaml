@@ -11,9 +11,9 @@ paths:
 modes:
   corpus: compute
   elith: compute
-  sage: load
-  reptiles: load
-  simulation: load
+  sage: compute
+  reptiles: compute
+  simulation: compute
   paper: compute
 run:
   workers: 4
@@ -24,7 +24,63 @@ run:
   finetuned: false
   nsim: 50
   chunk: 3
+  paper_standins: true      # smoke run only: stand-in copies of default TabPFN for models a toy release lacks
 finetunes:
   survey_sources: [abmi, ausplots, czech, fithian, glc2023, naamp, neon, nwca, sebms, snapshot_usa,
                    swiss, taiwan, uk, wcbs, wet_tropics, disdat, sage]
   reptile_only: true
+
+corpus:
+  toy: true                  # slow steps run at toy size on CPU, unguarded
+  train_finetunes: true
+  score_finetunes: true
+  rf_tuned: true
+  rf_n_select: 2
+  unbalanced: true
+  scored_roles: [validation]
+  finetune:
+    total: 8
+    target_per_source: 4
+    epochs: 1
+    max_steps: 2
+    max_context: 60
+    max_query: 60
+    device: cpu
+
+simulation:
+  toy: true
+  n_windows: 8
+  n_train: 8
+  n_eval: 5           # one species per bias level per arm; TabPFN on CPU takes ~1.5 min per fit
+  epochs: 1
+  target_per_source: 8
+  max_steps: 2
+  max_context: 60
+  max_query: 60
+  workers: 1
+  bg_range: [200, 400]
+deep_sdm:
+  run: true
+  reduced: true               # the reduced twin: tiny networks, 2 epochs, CPU, one seed
+  models: [deepsdm, masksdm]
+  regimes: [survey, block]
+  seeds: [32639]
+
+sage:
+  toy: true
+  n_species: 300
+  benchmark: true
+  benchmark_species: all
+  benchmark_models: [default]
+  draw: sage
+  job_size: 3
+  n_bg: 300
+  bg_max: 1200
+  min_test: 30
+
+reptiles:
+  toy: true
+  n_species: 20
+  n_finetune: 10
+  classical: true
+  train_finetune: false
