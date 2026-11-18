@@ -301,7 +301,7 @@ check_benchmark <- function(species, predictors = NULL, cell_deg = 1 / 120, rele
       m <- as.matrix(.lonlat(xy))
       if (nrow(m) != n) return(sprintf("%d rows for %d", nrow(m), n))
       if (any(!is.finite(m))) return("non-finite")
-      if (any(abs(m[, 1]) > 180 | abs(m[, 2]) > 90)) return("out of range")
+      if (any(abs(m[, "lon"]) > 180 | abs(m[, "lat"]) > 90)) return("out of range")
       ""
     }
     msg <- c(train = okxy(x$train_xy, nrow(x$train)), test = okxy(x$test_xy, nrow(x$test)))
@@ -355,6 +355,7 @@ write_toy_benchmark <- function(dir, n_species = 3L, seed = 32639L) {
   if (!requireNamespace("arrow", quietly = TRUE)) stop("Writing the toy benchmark needs the arrow package.", call. = FALSE)
   dir.create(dir, recursive = TRUE, showWarnings = FALSE)
   pn <- benchmark_predictors()
+  sim_env <- paste0("bio", 1:5)   # simulate_sdm_corpus() predictor names, mapped by name onto pn[1:5]
   g <- .chelsa_grid()
   key <- function(rc) paste(rc$row, rc$col)
   paths <- character()
@@ -377,11 +378,11 @@ write_toy_benchmark <- function(dir, n_species = 3L, seed = 32639L) {
         keep <- !key(rc) %in% sites
         rc <- rc[keep, ]
         lon <- g$xmin + (rc$col + 0.5) * g$res; lat <- g$ymax - (rc$row + 0.5) * g$res
-        p <- x$train[keep, 2:6]; names(p) <- pn[1:5]
+        p <- x$train[keep, sim_env]; names(p) <- pn[1:5]
         tr[[s]] <- data.frame(species_key = s, pa = as.integer(x$train$occ[keep] == 1), lon = lon, lat = lat,
                               row = rc$row, col = rc$col, season_cls = NA_character_, in_survey_season = NA,
                               p, extra(lon, lat))
-        q <- x$test[, 2:6]; names(q) <- pn[1:5]
+        q <- x$test[, sim_env]; names(q) <- pn[1:5]
         te[[s]] <- data.frame(species_key = s, site = sprintf("%s-%s-%d", nm, s, seq_len(nrow(x$test))),
                               occ = as.integer(x$test$occ == 1), lon = x$test_xy$lon, lat = x$test_xy$lat,
                               q, extra(x$test_xy$lon, x$test_xy$lat), survey_months = "5;6")

@@ -53,9 +53,9 @@ table1_joint <- function(scores, nsim = 1000L, ncpus = 1L, metrics = c("roc_auc"
     r <- tabpfnsdm::compare_models(g, reference = "default", optional = "maxnet", nsim = nsim, ncpus = ncpus)
     B <- attr(r, "boot")
     r <- as.data.frame(unclass(r))
-    d68 <- t(vapply(r$model, \(m) stats::quantile(B[, m] - B[, "default"], c(0.16, 0.84), names = FALSE), numeric(2)))
-    r$diff_lo68 <- ifelse(r$model == "default", NA, d68[, 1])
-    r$diff_hi68 <- ifelse(r$model == "default", NA, d68[, 2])
+    d68 <- t(vapply(r$model, \(m) stats::setNames(stats::quantile(B[, m] - B[, "default"], c(0.16, 0.84), names = FALSE), c("lo", "hi")), c(lo = 0, hi = 0)))
+    r$diff_lo68 <- ifelse(r$model == "default", NA, d68[, "lo"])
+    r$diff_hi68 <- ifelse(r$model == "default", NA, d68[, "hi"])
     r$regime <- rg; r$metric <- mt; r$reference <- "default"
     out[[length(out) + 1L]] <- r
   }

@@ -48,6 +48,11 @@ import torch.nn.functional as F
 CORPORA = ["abmi", "ausplots", "czech", "fithian", "glc2023", "naamp", "neon", "nwca", "sebms", "snapshot_usa",
            "swiss", "taiwan", "uk", "wcbs", "wet_tropics"]
 FEATS = [f"bio{i:02d}" for i in range(1, 20)] + ["elevation", "slope", "roughness", "tpi"]
+# Column layout of the export's headerless label files (int32 triplets): train (species, cell, y), test
+# (species, site, y); the R side names the same layout (.deep_lab_cols in R/deep_sdm_data.R). Every use indexes
+# by these names, never by position.
+LAB_SPECIES, LAB_CELL, LAB_Y = 0, 1, 2
+LAB_SITE = LAB_CELL
 
 
 # ------------------------------------------------------------------------------------------------ data
@@ -77,9 +82,9 @@ def load_export(root, regime, corpora):
         S = read_csv_species(os.path.join(d, "species.csv"))
         assert X.shape[0] == int(dims["n_cells"]) and XT.shape[0] == int(dims["n_sites"]), d
         assert L.shape[0] == int(dims["n_train_lab"]) and T.shape[0] == int(dims["n_test_lab"]), d
-        assert len(S) == int(dims["n_species"]) and L[:, 0].max() < len(S) and L[:, 1].max() < X.shape[0], d
+        assert len(S) == int(dims["n_species"]) and L[:, LAB_SPECIES].max() < len(S) and L[:, LAB_CELL].max() < X.shape[0], d
         L = L.astype(np.int64); T = T.astype(np.int64)
-        L[:, 0] += sp_off; L[:, 1] += cell_off; T[:, 0] += sp_off; T[:, 1] += site_off
+        L[:, LAB_SPECIES] += sp_off; L[:, LAB_CELL] += cell_off; T[:, LAB_SPECIES] += sp_off; T[:, LAB_SITE] += site_off
         Xs.append((X, XT)); trl.append(L); tel.append(T)
         for r in S:
             sp_rows.append(dict(corpus=c, species=r["species"], is_val=r["is_val"] == "TRUE",
@@ -275,9 +280,9 @@ def main(argv=None):
     log(f"NaN share: train cells {np.isnan(Xtr).any(1).mean():.4f}, test sites {np.isnan(Xte).any(1).mean():.4f}")
 
     # labels -> CSR by cell
-    order = np.argsort(L[:, 1], kind="stable")
+    order = np.argsort(L[:, LAB_CELL], kind="stable")
     L = L[order]; del order
-    counts = np.bincount(L[:, 1], minlength=Xtr.shape[0])
+    counts = np.bincount(L[:, LAB_CELL], minlength=Xtr.shape[0])
     off = np.zeros(Xtr.shape[0] + 1, dtype=np.int64); np.cumsum(counts, out=off[1:])
     has_lab = np.nonzero(counts > 0)[0]
     n_pos = np.array([r["n_pos"] for r in sp_rows], dtype=np.float64)
@@ -288,8 +293,8 @@ def main(argv=None):
 
     gX = torch.from_numpy(Xtr).to(dev)
     g_off = torch.from_numpy(off).to(dev)
-    g_sp = torch.from_numpy(L[:, 0].astype(np.int32)).to(dev)
-    g_y = torch.from_numpy(L[:, 2].astype(np.int8)).to(dev)
+    g_sp = torch.from_numpy(L[:, LAB_SPECIES].astype(np.int32)).to(dev)
+    g_y = torch.from_numpy(L[:, LAB_Y].astype(np.int8)).to(dev)
     g_w = torch.from_numpy(wpos.astype(np.float32)).to(dev)
     g_cells = torch.from_numpy(has_lab).to(dev)
     del L
@@ -297,8 +302,8 @@ def main(argv=None):
     # selection set: non-validation species' test pairs; scoring: all test pairs
     T_all = np.concatenate(tel)
     is_val = np.array([r["is_val"] for r in sp_rows])
-    sel = ~is_val[T_all[:, 0]]
-    log(f"selection pairs (non-validation species): {sel.sum():,}; species {len(np.unique(T_all[sel, 0])):,}; "
+    sel = ~is_val[T_all[:, LAB_SPECIES]]
+    log(f"selection pairs (non-validation species): {sel.sum():,}; species {len(np.unique(T_all[sel, LAB_SPECIES])):,}; "
         f"validation species in data {int(is_val.sum())}")
     gXte = torch.from_numpy(Xte).to(dev)
 
@@ -324,9 +329,9 @@ def main(argv=None):
         """probabilities for (species, site) pairs T [n, 3] (global ids), site-chunked."""
         net.eval()
         out = np.empty(T.shape[0], dtype=np.float32)
-        o = np.argsort(T[:, 1], kind="stable"); Ts = T[o]
-        sites = np.unique(Ts[:, 1]); ch = 4096
-        pos = np.searchsorted(Ts[:, 1], sites)
+        o = np.argsort(T[:, LAB_SITE], kind="stable"); Ts = T[o]
+        sites = np.unique(Ts[:, LAB_SITE]); ch = 4096
+        pos = np.searchsorted(Ts[:, LAB_SITE], sites)
         pos = np.append(pos, Ts.shape[0])
         for i in range(0, len(sites), ch):
             s = sites[i:i + ch]
@@ -334,8 +339,8 @@ def main(argv=None):
             a0, a1 = pos[i], pos[min(i + ch, len(sites))]
             for b0 in range(a0, a1, 262144):   # pair sub-chunks bound the [pairs, width] gather (OOM guard)
                 b1 = min(b0 + 262144, a1)
-                rows = torch.from_numpy(np.searchsorted(s, Ts[b0:b1, 1])).to(dev)
-                spi = torch.from_numpy(Ts[b0:b1, 0]).to(dev)
+                rows = torch.from_numpy(np.searchsorted(s, Ts[b0:b1, LAB_SITE])).to(dev)
+                spi = torch.from_numpy(Ts[b0:b1, LAB_SPECIES]).to(dev)
                 lg = (h[rows] * net.head.weight[spi]).sum(1) + net.head.bias[spi]
                 out[o[b0:b1]] = torch.sigmoid(lg).float().cpu().numpy()
         net.train()
@@ -345,7 +350,7 @@ def main(argv=None):
 
     def select_metric():
         p = predict_pairs(T_sel)
-        d = auroc_by_species(T_sel[:, 0], T_sel[:, 2], p)
+        d = auroc_by_species(T_sel[:, LAB_SPECIES], T_sel[:, LAB_Y], p)
         return float(np.mean(list(d.values()))), len(d)
 
     # resume

@@ -39,7 +39,7 @@ test_that("window-level draws are not locked together (B2)", {
 })
 
 test_that("the effort surface is floored at 1% of its maximum (B7)", {
-  win <- list(xy = cbind(runif(100), runif(100)))
+  win <- list(xy = cbind(x = runif(100), y = runif(100)))   # named, as terra::xyFromCell() gives
   kde <- list(x = seq(0, 1, length.out = 10), y = seq(0, 1, length.out = 10), z = matrix(0, 10, 10))
   kde$z[5, 5] <- 1
   w <- .effort_weights(win, kde)

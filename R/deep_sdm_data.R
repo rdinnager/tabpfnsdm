@@ -214,6 +214,10 @@ print.deep_sdm_data <- function(x, ...) {
 #' @param corpora Corpus names; default every corpus under `dir/regime`.
 #' @return A `deep_sdm_data` object (`regime` is `"survey"` for `"asis"`).
 #' @export
+## The column layout of the export's headerless label files (int32 triplets, row-major), named once here and
+## in the Python trainer (deep_sdm.py LAB_*): every use indexes by these names, never by position.
+.deep_lab_cols <- list(train = c("species", "cell", "y"), test = c("species", "site", "y"))
+
 read_deep_export <- function(dir, regime = c("asis", "block"), corpora = NULL) {
   regime <- match.arg(regime)
   root <- file.path(dir, regime)
@@ -235,14 +239,16 @@ read_deep_export <- function(dir, regime = c("asis", "block"), corpora = NULL) {
     p <- length(feats)
     X <- matrix(rbin(file.path(d, "X_train.f32"), "f32"), ncol = p, byrow = TRUE)
     XT <- matrix(rbin(file.path(d, "X_test.f32"), "f32"), ncol = p, byrow = TRUE)
-    L <- matrix(rbin(file.path(d, "train_lab.i32"), "i32"), ncol = 3, byrow = TRUE)
-    T <- matrix(rbin(file.path(d, "test_lab.i32"), "i32"), ncol = 3, byrow = TRUE)
+    L <- matrix(rbin(file.path(d, "train_lab.i32"), "i32"), ncol = 3, byrow = TRUE,
+                dimnames = list(NULL, .deep_lab_cols$train))
+    T <- matrix(rbin(file.path(d, "test_lab.i32"), "i32"), ncol = 3, byrow = TRUE,
+                dimnames = list(NULL, .deep_lab_cols$test))
     S <- utils::read.csv(file.path(d, "species.csv"), stringsAsFactors = FALSE)
     is_val <- if (is.logical(S$is_val)) S$is_val else toupper(S$is_val) == "TRUE"
     parts[[k]] <- list(
       x_train = X, x_test = XT,
-      train_lab = cbind(species = L[, 1] + 1L + sp_off, cell = L[, 2] + 1L + cell_off, y = L[, 3]),
-      test_lab = cbind(species = T[, 1] + 1L + sp_off, site = T[, 2] + 1L + site_off, y = T[, 3]),
+      train_lab = cbind(species = L[, "species"] + 1L + sp_off, cell = L[, "cell"] + 1L + cell_off, y = L[, "y"]),
+      test_lab = cbind(species = T[, "species"] + 1L + sp_off, site = T[, "site"] + 1L + site_off, y = T[, "y"]),
       species = data.frame(corpus = corpora[k], species = S$species, is_val = is_val, n_pos = S$n_pos,
                            n_neg = S$n_neg, n_test = S$n_test, n_test_pos = S$n_test_pos),
       corpus = data.frame(corpus = corpora[k], sp_off = sp_off, n_species = nrow(S), cell_off = cell_off,

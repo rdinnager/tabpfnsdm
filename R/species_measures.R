@@ -6,12 +6,12 @@
 
 ## Square cells of `km` on a local equirectangular grid at latitude lat0 (as the block CV's grid).
 .km_cell <- function(lon, lat, lat0, km) {
-  cbind(floor(lon * 111.32 * cos(lat0 * pi / 180) / km), floor(lat * 110.57 / km))
+  cbind(cx = floor(lon * 111.32 * cos(lat0 * pi / 180) / km), cy = floor(lat * 110.57 / km))
 }
-.cell_key <- function(m) paste(m[, 1], m[, 2])
+.cell_key <- function(m) paste(m[, "cx"], m[, "cy"])
 .nb9 <- function(m) {
   o <- expand.grid(dx = -1:1, dy = -1:1)
-  unique(unlist(lapply(seq_len(nrow(o)), \(i) paste(m[, 1] + o$dx[i], m[, 2] + o$dy[i]))))
+  unique(unlist(lapply(seq_len(nrow(o)), \(i) paste(m[, "cx"] + o$dx[i], m[, "cy"] + o$dy[i]))))
 }
 
 #' Spatial measures of a species' training data and survey

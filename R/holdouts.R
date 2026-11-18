@@ -93,7 +93,7 @@ holdout_splits <- function(data, xy = NULL, regime = c("random", "spatial"), tes
   c(ip[pt], ib[bt])
 }
 
-.deg_block <- function(xy, size) paste(floor(xy[, 1] / size), floor(xy[, 2] / size), sep = "_")
+.deg_block <- function(xy, size) paste(floor(xy[, "lon"] / size), floor(xy[, "lat"] / size), sep = "_")
 
 #' Reliability-diagram bins after refitting each species' intercept
 #'

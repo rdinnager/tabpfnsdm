@@ -135,10 +135,10 @@ sim_effort_points <- function(path) {
 
 .fit_effort_kde <- function(win, pts, n_grid = 100, min_pts = 50) {
   bb <- apply(win$xy, 2, range)
-  sel <- pts$lon >= bb[1, 1] & pts$lon <= bb[2, 1] & pts$lat >= bb[1, 2] & pts$lat <= bb[2, 2]
+  sel <- pts$lon >= bb[1, "x"] & pts$lon <= bb[2, "x"] & pts$lat >= bb[1, "y"] & pts$lat <= bb[2, "y"]
   if (sum(sel) < min_pts) return(NULL)
   if (!requireNamespace("MASS", quietly = TRUE)) stop("the effort surface needs the 'MASS' package")
-  k <- MASS::kde2d(pts$lon[sel], pts$lat[sel], n = n_grid, lims = c(bb[1, 1], bb[2, 1], bb[1, 2], bb[2, 2]))
+  k <- MASS::kde2d(pts$lon[sel], pts$lat[sel], n = n_grid, lims = c(bb[1, "x"], bb[2, "x"], bb[1, "y"], bb[2, "y"]))
   list(x = k$x, y = k$y, z = k$z, n_pts = sum(sel))
 }
 
@@ -146,8 +146,8 @@ sim_effort_points <- function(path) {
 ## away from record clusters, and log(0 + 1e-12) let the empty cells dominate the standardisation).
 .effort_weights <- function(win, kde, floor = 0.01) {
   ng <- length(kde$x)
-  ix <- pmax(1L, pmin(ng, findInterval(win$xy[, 1], kde$x)))
-  iy <- pmax(1L, pmin(ng, findInterval(win$xy[, 2], kde$y)))
+  ix <- pmax(1L, pmin(ng, findInterval(win$xy[, "x"], kde$x)))
+  iy <- pmax(1L, pmin(ng, findInterval(win$xy[, "y"], kde$y)))
   z <- kde$z[cbind(ix, iy)]
   z[!is.finite(z) | z < 0] <- 0
   if (max(z) <= 0) return(NULL)
@@ -339,11 +339,11 @@ sim_grf <- function(n, range = 15) {
   if (nrow(pres_xy) < 3 || !nrow(sites_xy)) return(NA_real_)
   h <- grDevices::chull(pres_xy)
   if (length(h) < 3) return(NA_real_)
-  hx <- pres_xy[h, 1]; hy <- pres_xy[h, 2]; k <- length(h)
+  hx <- pres_xy[h, "x"]; hy <- pres_xy[h, "y"]; k <- length(h)
   inside <- rep(TRUE, nrow(sites_xy))
   for (e in seq_len(k)) {
     b <- if (e == k) 1L else e + 1L
-    cross <- (hx[b] - hx[e]) * (sites_xy[, 2] - hy[e]) - (hy[b] - hy[e]) * (sites_xy[, 1] - hx[e])
+    cross <- (hx[b] - hx[e]) * (sites_xy[, "y"] - hy[e]) - (hy[b] - hy[e]) * (sites_xy[, "x"] - hx[e])
     inside <- inside & (cross <= 1e-12)
   }
   1 - mean(inside)
@@ -353,9 +353,9 @@ sim_grf <- function(n, range = 15) {
 ## background used to extend past the region while records could not).
 .accessible <- function(win, pres, buffer_deg, in_region) {
   pb <- win$xy[pres, , drop = FALSE]
-  bb <- c(range(pb[, 1]), range(pb[, 2]))
-  which(win$xy[, 1] >= bb[1] - buffer_deg & win$xy[, 1] <= bb[2] + buffer_deg &
-        win$xy[, 2] >= bb[3] - buffer_deg & win$xy[, 2] <= bb[4] + buffer_deg & in_region)
+  bb <- c(range(pb[, "x"]), range(pb[, "y"]))
+  which(win$xy[, "x"] >= bb[1] - buffer_deg & win$xy[, "x"] <= bb[2] + buffer_deg &
+        win$xy[, "y"] >= bb[3] - buffer_deg & win$xy[, "y"] <= bb[4] + buffer_deg & in_region)
 }
 
 ## ---- one species -------------------------------------------------------------------------------------------
@@ -448,7 +448,7 @@ simulate_landscape_species <- function(win, seed, bias_strength = 0, effort = NU
 
   if (is.null(effort)) {
     hub <- win$xy[sample.int(n, 1), ]
-    d <- sqrt((win$xy[, 1] - hub[1])^2 + (win$xy[, 2] - hub[2])^2)
+    d <- sqrt((win$xy[, "x"] - hub[["x"]])^2 + (win$xy[, "y"] - hub[["y"]])^2)
     bias_cov <- 1 - d / max(d)
     bias_kind <- "hub"
   } else {

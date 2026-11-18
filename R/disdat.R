@@ -92,7 +92,7 @@ build_disdat_benchmark <- function(regions = c("AWT", "NSW", "CAN", "NZ", "SA", 
       d <- data.frame(x = d$x + shift[1], y = d$y + shift[2])
       p <- sf::st_as_sf(d, coords = c("x", "y"), crs = crs)
       m <- sf::st_coordinates(sf::st_transform(p, 4326))
-      data.frame(lon = m[, 1], lat = m[, 2])
+      data.frame(lon = m[, "X"], lat = m[, "Y"])   # sf::st_coordinates() names its columns X and Y
     }
     for (sp in setdiff(unique(dat$spid), "pseudo1")) {
       tr <- dat[dat$spid %in% c(sp, "pseudo1"), ]

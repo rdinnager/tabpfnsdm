@@ -589,7 +589,7 @@ sage_evaluate <- function(pred, target, metrics = c("auroc", "auprg")) {
 #' @return A one-row data frame.
 #' @export
 sage_macro <- function(scores) {
-  out <- data.frame(n_species = sum(is.finite(scores$auroc %||% scores[[2]])))
+  out <- data.frame(n_species = sum(is.finite(scores$auroc %||% scores$auprg)))
   for (m in intersect(c("auroc", "auprg"), names(scores))) {
     v <- scores[[m]][is.finite(scores[[m]])]
     out[[m]] <- 100 * mean(v)

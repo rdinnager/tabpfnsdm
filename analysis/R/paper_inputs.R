@@ -89,7 +89,7 @@ site_effort_from_chunks <- function(files, cell_deg = 0.05, half_width = 1L) {
       x <- sp[[s]]
       if (is.null(x$train_xy)) return(NULL)
       p <- as.character(x$train$occ) %in% c("1", "yes")
-      as.data.frame(x$train_xy)[p, 1:2, drop = FALSE]
+      tabpfnsdm:::.lonlat(x$train_xy)[p, c("lon", "lat"), drop = FALSE]   # by name, never position (Russell 2026-11-18)
     }))
     if (is.null(pres)) return(NULL)
     names(pres) <- c("lon", "lat")

@@ -166,8 +166,11 @@ write_deep_export <- function(data, dir) {
     T <- data$test_lab[data$test_lab[, "species"] %in% spp, , drop = FALSE]
     wb(t(data$x_train[cells, , drop = FALSE]), file.path(tmp, "X_train.f32"))
     wb(t(data$x_test[sites, , drop = FALSE]), file.path(tmp, "X_test.f32"))
-    wb(rbind(L[, "species"] - 1L - ci$sp_off, L[, "cell"] - 1L - ci$cell_off, L[, "y"]), file.path(tmp, "train_lab.i32"), TRUE)
-    wb(rbind(T[, "species"] - 1L - ci$sp_off, T[, "site"] - 1L - ci$site_off, T[, "y"]), file.path(tmp, "test_lab.i32"), TRUE)
+    ## triplets in the layout named by .deep_lab_cols (rows of the rbind, selected by name)
+    wb(rbind(species = L[, "species"] - 1L - ci$sp_off, cell = L[, "cell"] - 1L - ci$cell_off,
+             y = L[, "y"])[.deep_lab_cols$train, , drop = FALSE], file.path(tmp, "train_lab.i32"), TRUE)
+    wb(rbind(species = T[, "species"] - 1L - ci$sp_off, site = T[, "site"] - 1L - ci$site_off,
+             y = T[, "y"])[.deep_lab_cols$test, , drop = FALSE], file.path(tmp, "test_lab.i32"), TRUE)
     s <- data$species[spp, ]
     utils::write.csv(data.frame(idx = seq_along(spp) - 1L, species = s$species, is_val = ifelse(s$is_val, "TRUE", "FALSE"),
                                 n_pos = s$n_pos, n_neg = s$n_neg, n_test = s$n_test, n_test_pos = s$n_test_pos),

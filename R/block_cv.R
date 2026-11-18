@@ -93,8 +93,11 @@ print.sdm_block_cv <- function(x, ...) {
 .lonlat <- function(xy) {
   xy <- as.data.frame(xy)
   nm <- names(xy)
+  ## columns by name only (Russell 2026-11-18: never by position; test_xy often carries a leading site column)
   cols <- if (all(c("lon", "lat") %in% nm)) c("lon", "lat") else
-    if (all(c("x", "y") %in% nm)) c("x", "y") else nm[1:2]
+    if (all(c("x", "y") %in% nm)) c("x", "y") else
+      stop("Coordinates need columns named `lon` and `lat` (or `x` and `y`); got: ",
+           paste(nm, collapse = ", "), ".", call. = FALSE)
   data.frame(lon = as.numeric(xy[[cols[1]]]), lat = as.numeric(xy[[cols[2]]]))
 }
 
@@ -107,19 +110,19 @@ print.sdm_block_cv <- function(x, ...) {
 .xyz_km <- function(lon, lat) {
   a <- lon * pi / 180
   b <- lat * pi / 180
-  6371 * cbind(cos(b) * cos(a), cos(b) * sin(a), sin(b))
+  6371 * cbind(x = cos(b) * cos(a), y = cos(b) * sin(a), z = sin(b))
 }
 
 ## For each row of `pts` (training rows), the distance to the nearest row of `sites`.
 .nearest_dist <- function(sites, pts, use_nabor = requireNamespace("nabor", quietly = TRUE)) {
   if (use_nabor) {
-    return(nabor::knn(sites, pts, k = 1)$nn.dists[, 1])
+    return(as.numeric(nabor::knn(sites, pts, k = 1)$nn.dists))   # k = 1: a single column of distances
   }
   out <- numeric(nrow(pts))
   for (st in seq(1L, nrow(pts), by = 2000L)) {
     ii <- st:min(st + 1999L, nrow(pts))
-    d2 <- outer(pts[ii, 1], sites[, 1], "-")^2 + outer(pts[ii, 2], sites[, 2], "-")^2 +
-      outer(pts[ii, 3], sites[, 3], "-")^2
+    d2 <- outer(pts[ii, "x"], sites[, "x"], "-")^2 + outer(pts[ii, "y"], sites[, "y"], "-")^2 +
+      outer(pts[ii, "z"], sites[, "z"], "-")^2
     out[ii] <- sqrt(apply(d2, 1, min))
   }
   out

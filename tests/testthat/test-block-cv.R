@@ -66,3 +66,11 @@ test_that("the brute-force distance search matches nabor", {
   b <- tabpfnsdm:::.nearest_dist(p1, p2, use_nabor = FALSE)
   expect_equal(a, b, tolerance = 1e-8)
 })
+
+test_that("coordinates are taken by column name, never by position", {
+  xy <- data.frame(site = 101:103, lat = c(45, 46, 47), lon = c(10, 11, 12))   # site id first, lat before lon
+  ll <- .lonlat(xy)
+  expect_equal(ll$lon, c(10, 11, 12))
+  expect_equal(ll$lat, c(45, 46, 47))
+  expect_error(.lonlat(data.frame(a = 1, b = 2)), "named `lon` and `lat`")
+})

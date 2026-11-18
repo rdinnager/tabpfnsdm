@@ -29,8 +29,9 @@ disdat_check_bundle <- function(built, bundle, coords) {
                  f(C[[s]]$test[, c("lon", "lat")], built$test_xy[[s]][, c("lon", "lat")]))
   })
   res <- do.call(rbind, res)
-  if (!all(unlist(res[, -1]))) warning("the raw-data disdat build differs from the bundle for ",
-                                       sum(!apply(res[, -1], 1, all)), " species")
+  chk <- c("built", "train", "test", "coords")
+  if (!all(unlist(res[, chk]))) warning("the raw-data disdat build differs from the bundle for ",
+                                       sum(!apply(res[, chk], 1, all)), " species")
   res
 }
 
