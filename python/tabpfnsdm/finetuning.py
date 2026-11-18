@@ -160,10 +160,51 @@ def read_weights(path):
     return ck, ck.get("base_checkpoint")
 
 
+def _state_path(output):
+    return output + ".state"
+
+
+def _resume_key(cfg):
+    """The settings a resumed run must share with the run that wrote the state (device and the
+    smoke-test step cap may differ)."""
+    d = asdict(cfg)
+    for k in ("device", "max_steps", "save_every_epoch"):
+        d.pop(k, None)
+    return json.dumps(d, sort_keys=True)
+
+
+def _save_state(path, model, optimizer, scheduler, total, epoch, steps_done, history, cfg):
+    """Everything needed to continue after ``epoch``, written temp-then-rename."""
+    import random
+
+    import torch
+
+    payload = {"model_state_dict": model.state_dict(), "optimizer": optimizer.state_dict(),
+               "scheduler": scheduler.state_dict(), "total": int(total), "epoch": int(epoch),
+               "steps_done": int(steps_done), "history": history, "resume_key": _resume_key(cfg),
+               "rng": {"torch": torch.get_rng_state(),
+                       "cuda": torch.cuda.get_rng_state_all() if torch.cuda.is_available() else None,
+                       "numpy": np.random.get_state(), "random": random.getstate()}}
+    d = os.path.dirname(os.path.abspath(path))
+    os.makedirs(d, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=d, suffix=".tmp")
+    os.close(fd)
+    torch.save(payload, tmp)
+    if os.path.getsize(tmp) == 0:
+        raise OSError(f"empty write: {tmp}")
+    os.replace(tmp, path)
+
+
 def finetune(tasks, output, config=None, log=print):
     """Finetune on a list of Task objects and write the final weights to ``output``.
 
     Returns a list of per-epoch dicts (epoch, mean training loss, optimizer steps, seconds).
+
+    Resumable: after every epoch the model, optimizer, scheduler and random states go to
+    ``<output>.state``; a run started again with the same settings continues from the last
+    finished epoch (each epoch's tasks are drawn from (seed, epoch), so the continuation is
+    the same run). The state file is removed once the final weights are written. A state
+    written with different settings is refused, never silently reused.
     """
     import torch
     from torch.optim import AdamW
@@ -195,9 +236,35 @@ def finetune(tasks, output, config=None, log=print):
     perf = PerformanceOptions(force_recompute_layer=device != "cpu", use_chunkwise_inference=False)
     loss_fn = torch.nn.CrossEntropyLoss(reduction="none")
     optimizer = scheduler = None
-    history, steps_done = [], 0
+    history, steps_done, total, start = [], 0, None, 1
 
-    for epoch in range(1, cfg.epochs + 1):
+    state_path = _state_path(output)
+    if os.path.exists(state_path):
+        import random
+
+        st = torch.load(state_path, map_location="cpu", weights_only=False)
+        if st.get("resume_key") != _resume_key(cfg):
+            raise ValueError(f"{state_path} was written with different settings; remove it to start "
+                             f"afresh, or rerun with the settings it was written with")
+        model.load_state_dict(st["model_state_dict"])
+        # the model goes to its device BEFORE the optimizer state is loaded: load_state_dict() puts the state on
+        # the parameters' device, and a fresh run's state is born on the GPU at its first step. Without this the
+        # resumed state stayed on the CPU and the first step failed (2026-11-17, cuda:0 vs cpu).
+        model.to(device)
+        total = st["total"]
+        optimizer = AdamW(model.parameters(), lr=peak_lr(cfg), weight_decay=cfg.weight_decay)
+        scheduler = lr_schedule(optimizer, total, peak_lr(cfg), cfg.warmup_pct)
+        optimizer.load_state_dict(st["optimizer"])
+        scheduler.load_state_dict(st["scheduler"])
+        steps_done, history, start = st["steps_done"], st["history"], st["epoch"] + 1
+        torch.set_rng_state(st["rng"]["torch"])
+        if st["rng"]["cuda"] is not None and torch.cuda.is_available():
+            torch.cuda.set_rng_state_all(st["rng"]["cuda"])
+        np.random.set_state(st["rng"]["numpy"])
+        random.setstate(st["rng"]["random"])
+        log(f"[finetune] resuming after epoch {st['epoch']} (step {steps_done}) from {state_path}")
+
+    for epoch in range(start, cfg.epochs + 1):
         t0 = time.time()
         data = build_epoch(tasks, slots, by_src, epoch, cfg.seed, augment=cfg.augment,
                            block_cv=cfg.block_cv, max_context=cfg.max_context,
@@ -249,7 +316,11 @@ def finetune(tasks, output, config=None, log=print):
             save_weights(model, f"{root}_epoch{epoch:03d}{ext or '.pt'}", cfg, epoch)
         if cfg.max_steps and steps_done >= cfg.max_steps:
             break
+        if epoch < cfg.epochs:
+            _save_state(state_path, model, optimizer, scheduler, total, epoch, steps_done, history, cfg)
     save_weights(model, output, cfg, history[-1]["epoch"], extra={"history": history})
+    if os.path.exists(state_path):
+        os.remove(state_path)
     return history
 
 

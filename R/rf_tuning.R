@@ -71,3 +71,46 @@ tune_rf <- function(species, n_select = 20L, grid = rf_grid(), seed = 32639L) {
   rownames(chosen) <- NULL
   list(chosen = chosen, summary = summary, scores = scores)
 }
+
+#' Tune random forest for one species on its own spatial hold-out
+#'
+#' The per-species counterpart of [tune_rf()] (Russell 2026-11-17). The species' presence-background
+#' rows are split by [holdout_splits()] (`"spatial"`, seeded on the species name, as the paper's
+#' spatial hold-out regime); every setting of `grid` is fitted to the rows outside the hold-out and
+#' scored by ROC-AUC on the held-out rows; the best setting is chosen (ties: the first in `grid`
+#' order). Survey labels are never used, so the chosen setting can be scored on the survey without
+#' leakage. Apply it with `fit_comparators(models = "rf", rf_setting = result$chosen)`.
+#'
+#' @param train The species' presence-background table with `occ`.
+#' @param train_xy Longitude and latitude of each row of `train`.
+#' @param species Species name (seeds the hold-out).
+#' @param grid Settings to try; default [rf_grid()].
+#' @param seed Seed for every fit.
+#' @return A list: `chosen` (the winning row of `grid`, or `NULL` when the species has no valid
+#'   spatial hold-out) and `scores` (hold-out ROC-AUC of every setting).
+#' @export
+#' @examples
+#' \donttest{
+#' sp <- simulate_sdm_corpus()$species$sp1
+#' if (requireNamespace("randomForest", quietly = TRUE)) {
+#'   r <- tune_rf_species(sp$train, sp$train_xy, "sp1", grid = rf_grid()[1:3, ])
+#'   r$chosen
+#' }
+#' }
+tune_rf_species <- function(train, train_xy, species, grid = rf_grid(), seed = 32639L) {
+  .need("randomForest", "rf")
+  h <- holdout_splits(train, train_xy, "spatial", species = species)
+  if (is.null(h)) return(list(chosen = NULL, scores = NULL))
+  tr <- train[h$train, , drop = FALSE]; te <- train[h$test, , drop = FALSE]
+  auc <- vapply(seq_len(nrow(grid)), function(i) {
+    fit <- tryCatch(fit_comparators(tr, models = "rf", rf_setting = grid[i, , drop = FALSE], seed = seed),
+                    error = function(e) NULL)
+    if (is.null(fit)) return(NA_real_)
+    score_sdm(te$occ, predict(fit, te)$rf)$.estimate[1]
+  }, numeric(1))
+  scores <- data.frame(setting = grid$setting, holdout_roc_auc = auc)
+  if (all(is.na(auc))) return(list(chosen = NULL, scores = scores))
+  chosen <- grid[which.max(auc), , drop = FALSE]
+  rownames(chosen) <- NULL
+  list(chosen = chosen, scores = scores)
+}

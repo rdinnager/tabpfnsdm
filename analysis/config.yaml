@@ -25,6 +25,7 @@ run:
   classical: [rf, maxnet, gam, mlp]
   regimes: [survey, block, holdout_random, holdout_spatial]   # hold-outs: tabpfnsdm::holdout_splits()
   elith_regimes: [survey, block, holdout_random, holdout_spatial]   # the same hold-out rule as the corpora
+  elith_scored_roles: [validation, test]   # disdat's finetuned scores: all 84 set-aside species (Russell, 2026-11-16)
   tabpfn: true               # default TabPFN; on real corpora this is a GPU job
   tabpfn_device: auto
   finetuned: false           # score finetuned weights (needs the weights files and a GPU)

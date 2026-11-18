@@ -4,26 +4,63 @@
 \alias{read_benchmark}
 \title{Read one corpus of the survey benchmark}
 \usage{
-read_benchmark(dir, corpus)
+read_benchmark(
+  dir,
+  corpus,
+  species = NULL,
+  grid = NULL,
+  format = c("auto", "v16", "legacy")
+)
 }
 \arguments{
-\item{dir}{Release directory.}
+\item{dir}{Release directory (the one holding the corpus directories).}
 
 \item{corpus}{Corpus name.}
+
+\item{species}{Optional species to read: \code{species_key}s (a subset of the scored species), or
+species names in the legacy format.}
+
+\item{grid}{Optional release grid, \code{list(xmin, ymax, res)} in degrees; by default it is
+recovered from the training rows.}
+
+\item{format}{\code{"auto"} (the release format when \verb{<dir>/<corpus>/train_env.parquet} exists,
+the legacy format otherwise), \code{"v16"} or \code{"legacy"}.}
 }
 \value{
-A named list of species, each \code{list(train, test, train_xy, test_xy, source)} (the
-form \code{\link[=fit_tabpfn_sdm]{fit_tabpfn_sdm()}}, \code{\link[=fit_comparators]{fit_comparators()}}, \code{\link[=block_cv_folds]{block_cv_folds()}} and
-\code{\link[=finetune_tabpfn_sdm]{finetune_tabpfn_sdm()}} take).
+A named list of species (names are \code{species_key}), each
+\code{list(train, test, train_xy, test_xy, train_cell, test_cell, grid, source)}: \code{train} and
+\code{test} hold \code{occ} (factor \code{no} / \code{yes}) and the predictors, \code{train_xy} holds \code{lon}, \code{lat},
+\code{test_xy} holds \code{site}, \code{lon}, \code{lat}, and \code{train_cell} / \code{test_cell} hold \code{row}, \code{col} on
+the release grid. This is the form \code{\link[=fit_tabpfn_sdm]{fit_tabpfn_sdm()}}, \code{\link[=fit_comparators]{fit_comparators()}},
+\code{\link[=block_cv_folds]{block_cv_folds()}} and \code{\link[=finetune_tabpfn_sdm]{finetune_tabpfn_sdm()}} take.
 }
 \description{
-A release directory holds, per corpus, \verb{<corpus>.rds} (a named list of species, each with a
-\code{survey} element \code{list(train, test)}: presence-background rows and survey sites, both with
-\code{occ} and the predictors) and \verb{<corpus>_coords.rds} (per species, \code{train} = longitude and
-latitude of every training row and \code{test} = site, longitude and latitude of every survey
-site, in the same row order). This is the format of the paper's corpora; the rebuilt release
-is expected to keep it.
+Reads the \code{sdm-survey-benchmark} release (v16 onwards): one directory per corpus,
+\verb{<dir>/<corpus>/}, holding
+\itemize{
+\item \code{train_env.parquet}: \code{species_key}, \code{pa} (1 presence, 0 background), \code{lon}, \code{lat} (the
+centre of the 30-arc-second cell), \code{row}, \code{col} (that cell on the release grid),
+\code{season_cls}, \code{in_survey_season} and the predictors;
+\item \code{test_env.parquet}: \code{species_key}, \code{site}, \code{occ} (survey 1 / 0), \code{lon}, \code{lat} (the site),
+the predictors and \code{survey_months};
+\item \code{species.csv}: one row per species built, with \code{scored} (\code{True} / \code{False}).
+}
+}
+\details{
+Only species with \code{scored == True} are read, keyed by \code{species_key}. The season columns and
+\code{survey_months} are kept out of the predictors. Survey rows with a missing \code{occ} (a site not
+scored for that species) are dropped. Each survey site is placed on the release's own grid
+(recovered from the training rows' \code{lon}, \code{lat}, \code{row}, \code{col}, or given as \code{grid}), so the
+survey-site cell check of \code{\link[=check_benchmark]{check_benchmark()}} uses the release's cells rather than a
+re-gridding.
+
+The legacy format, the corpora the paper's revision used (\verb{<dir>/<corpus>.rds}: per species
+a \code{survey} element \code{list(train, test)}, with an optional \verb{<dir>/<corpus>_coords.rds} holding
+per species \code{train} and \code{test} coordinates in the same row order), is read when no
+\verb{<corpus>/train_env.parquet} exists, or when \code{format = "legacy"}. It has no cells, so
+\code{train_cell}, \code{test_cell} and \code{grid} are absent, and \code{train_xy}, \code{test_xy} are \code{NULL} without a
+coordinates file. Check it with \code{check_benchmark(..., release = "legacy")}.
 }
 \seealso{
-\code{\link[=check_benchmark]{check_benchmark()}}, \code{\link[=benchmark_corpora]{benchmark_corpora()}}
+\code{\link[=check_benchmark]{check_benchmark()}}, \code{\link[=benchmark_corpora]{benchmark_corpora()}}, \code{\link[=benchmark_species]{benchmark_species()}}
 }

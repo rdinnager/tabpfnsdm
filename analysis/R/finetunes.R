@@ -18,6 +18,16 @@ finetune_manifest <- function(cfg, sources = NULL) {
   if (isTRUE(cfg$finetunes$reptile_only))
     rows <- c(rows, list(data.frame(model = "reptile_only", kind = "reptile_only", sources = "reptile", block_cv = FALSE)))
   m <- do.call(rbind, rows)
+  m$holdout <- ""
+  ## hold-out finetunes (config finetunes: holdout: spatial|random): the same per-dataset, all-datasets and
+  ## leave-one-out models, trained to predict each species' presence-background hold-out instead of its survey
+  ## (Russell 2026-11-17), named ho_<model>
+  ho <- cfg$finetunes$holdout %||% ""
+  if (nzchar(ho)) {
+    h <- m[!m$block_cv & m$kind %in% c("per_dataset", "all_datasets", "leave_one_out"), ]
+    h$model <- paste0("ho_", h$model); h$holdout <- ho
+    m <- rbind(m, h)
+  }
   m$weights <- wf(m$model)
   rownames(m) <- NULL
   m

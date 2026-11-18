@@ -34,14 +34,17 @@ read_paper_scores <- function(files) {
 #' Restrict to the species no finetuned model was trained on, when the species split is available.
 #' The split file has columns corpus, species, role ("finetune" or "validation"). Classical models and
 #' default TabPFN have no cross-species stage, but the paper compares every model on the same species, so
-#' all models are restricted alike.
-restrict_to_validation <- function(scores, split_file, roles = "validation") {
+#' all models are restricted alike. `roles_by_corpus` overrides `roles` for named corpora (disdat is scored on all its
+#' set-aside species, validation and test: Russell, 2026-11-16).
+restrict_to_validation <- function(scores, split_file, roles = "validation", roles_by_corpus = list()) {
   if (is.null(split_file) || !length(split_file) || !file.exists(split_file)) {
     attr(scores, "split") <- "none: every scored species kept (no species split file)"
     return(scores)
   }
   sp <- read_csv_plain(split_file)
-  v <- sp[sp$role %in% roles, c("corpus", "species")]
+  keep <- sp$role %in% roles
+  for (cp in names(roles_by_corpus)) keep[sp$corpus == cp] <- sp$role[sp$corpus == cp] %in% roles_by_corpus[[cp]]
+  v <- sp[keep, c("corpus", "species")]
   out <- scores[paste(scores$corpus, scores$species) %in% paste(v$corpus, v$species), , drop = FALSE]
   attr(out, "split") <- split_file
   out

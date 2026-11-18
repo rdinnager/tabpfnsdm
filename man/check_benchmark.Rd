@@ -4,18 +4,41 @@
 \alias{check_benchmark}
 \title{Check a benchmark corpus against its data contract}
 \usage{
-check_benchmark(species, predictors = benchmark_predictors(), cell_deg = 1/120)
+check_benchmark(
+  species,
+  predictors = NULL,
+  cell_deg = 1/120,
+  release = c("auto", "v16", "legacy"),
+  site_cells = NULL,
+  require_coordinates = NULL,
+  site_keys = NULL
+)
 }
 \arguments{
 \item{species}{A corpus as returned by \code{\link[=read_benchmark]{read_benchmark()}}.}
 
-\item{predictors}{Expected predictor names; default \code{\link[=benchmark_predictors]{benchmark_predictors()}}.}
+\item{predictors}{Expected predictor names; default \code{benchmark_predictors(release)}.}
 
-\item{cell_deg}{Grid cell size for \code{no_site_cells}, in degrees (30 arc seconds).}
+\item{cell_deg}{Grid cell size for \code{no_site_cells} when the corpus carries no cells, in
+degrees (30 arc seconds).}
+
+\item{release}{\code{"auto"} (\code{"v16"} when every species carries release cells, as
+\code{\link[=read_benchmark]{read_benchmark()}} gives for the release format, \code{"legacy"} otherwise), \code{"v16"} or
+\code{"legacy"}.}
+
+\item{site_cells}{Run the \code{no_site_cells} check; default \code{TRUE} for \code{"v16"}, \code{FALSE} for
+\code{"legacy"}.}
+
+\item{require_coordinates}{Fail species without coordinates; default \code{TRUE} for \code{"v16"},
+\code{FALSE} for \code{"legacy"}.}
+
+\item{site_keys}{The corpus's survey-site cells as \code{"row col"} keys (\code{\link[=benchmark_site_cells]{benchmark_site_cells()}}),
+for checking a corpus in batches of species; by default they are taken from \code{species}, which
+must then be the whole corpus.}
 }
 \value{
 A data frame with one row per species and check: \code{species}, \code{check}, \code{ok}, \code{detail}.
-\code{attr(, "ok")} is \code{TRUE} when every row passes.
+\code{attr(, "ok")} is \code{TRUE} when every row passes; \code{attr(, "release")} is the contract used.
 }
 \description{
 Before any model runs on a corpus, every species must pass:
@@ -26,13 +49,24 @@ presences and absences;
 \item \code{complete_survey}: no survey site has a missing predictor;
 \item \code{coordinates}: longitude and latitude for every training row and survey site, row-aligned,
 finite and in range;
+\item \code{cell_ids} (release format only): every training row's \code{row}, \code{col} is the cell its
+coordinates fall in on the release grid;
 \item \code{no_site_cells}: no presence or background row lies in the same 30-arc-second cell as any
-survey site of the corpus (the leakage rule of the rebuild).
+survey site of the corpus (the leakage rule of the rebuild). With the release format the
+cells are the release's own (\code{train_cell}, \code{test_cell}); otherwise coordinates are put on a
+grid of \code{cell_deg} from (-180, 90).
 }
+}
+\details{
+\code{release = "legacy"} checks a corpus the paper's revision used: its 23 predictors, no
+\code{no_site_cells} check (the old builds do not satisfy it in every corpus), and coordinates that
+may be absent (they are checked when present).
 }
 \examples{
+\dontshow{if (requireNamespace("arrow", quietly = TRUE)) withAutoprint(\{ # examplesIf}
 d <- tempfile()
 write_toy_benchmark(d)
 chk <- check_benchmark(read_benchmark(d, "toyA"))
 attr(chk, "ok")
+\dontshow{\}) # examplesIf}
 }

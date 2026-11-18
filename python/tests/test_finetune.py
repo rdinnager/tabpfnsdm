@@ -220,6 +220,55 @@ def test_cpu_finetune_two_steps_then_save_load_score():
         del torch
 
 
+def test_cpu_finetune_resumes_after_interruption():
+    """A run stopped after epoch 1 and started again continues from epoch 2 and ends where an
+    uninterrupted run ends (same steps, same epochs; losses equal up to CPU kernel noise)."""
+    if not _weights_cached():
+        return
+    from tabpfnsdm.finetuning import FinetuneConfig, finetune, read_weights
+
+    ts = toy_tasks(n_species=2, n_pres=30, n_bg=60, n_sites=60)
+    cfg = FinetuneConfig(epochs=3, grad_accum=1, max_context=40, max_query=40,
+                         target_per_source=2, device="cpu", lr=1e-4)
+
+    class Stop(Exception):
+        pass
+
+    def stop_in_epoch2(msg):
+        if msg.startswith("[finetune] epoch 2:"):
+            raise Stop()
+
+    with tempfile.TemporaryDirectory() as d:
+        ref = finetune(ts, os.path.join(d, "ref.pt"), cfg, log=lambda *_: None)
+        out = os.path.join(d, "ft.pt")
+        try:
+            finetune(ts, out, cfg, log=stop_in_epoch2)
+        except Stop:
+            pass
+        assert not os.path.exists(out) and os.path.exists(out + ".state")
+        msgs = []
+        hist = finetune(ts, out, cfg, log=msgs.append)
+        assert any("resuming after epoch 1" in m for m in msgs)
+        assert [h["epoch"] for h in hist] == [1, 2, 3]
+        assert [h["steps"] for h in hist] == [h["steps"] for h in ref]
+        assert np.allclose([h["train_loss"] for h in hist], [h["train_loss"] for h in ref], atol=0.02)
+        assert os.path.exists(out) and not os.path.exists(out + ".state")
+        assert read_weights(out)[0]["epoch"] == 3
+        # a state from other settings is refused
+        try:
+            finetune(ts, os.path.join(d, "x.pt"), cfg, log=stop_in_epoch2)
+        except Stop:
+            pass
+        import dataclasses
+
+        try:
+            finetune(ts, os.path.join(d, "x.pt"), dataclasses.replace(cfg, lr=2e-4), log=lambda *_: None)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("a state written with other settings was reused")
+
+
 def test_cli_finetune_then_score():
     if not _weights_cached():
         return
@@ -260,3 +309,18 @@ if __name__ == "__main__":
             n += 1
             print("ok", name)
     print(f"{n} tests passed (tabpfn weights cached: {_weights_cached()})")
+
+
+def test_block_cv_folds_cached_equals_reference():
+    rng0 = np.random.default_rng(11)
+    for n_tr, n_te in [(3000, 200), (500, 40), (8000, 600)]:
+        lon = rng0.uniform(140, 150, n_tr); lat = rng0.uniform(-30, -20, n_tr)
+        tr = np.column_stack([lon, lat])
+        te = np.column_stack([rng0.uniform(140, 150, n_te), rng0.uniform(-30, -20, n_te)])
+        te[:20] = tr[:20] + 0.01          # some sites right next to context rows
+        for seed in range(4):
+            a = T.block_cv_folds(tr, te, rng=np.random.default_rng(seed))
+            b = T._block_cv_folds_reference(tr, te, rng=np.random.default_rng(seed))
+            assert [f["fold"] for f in a] == [f["fold"] for f in b]
+            for fa, fb in zip(a, b):
+                assert np.array_equal(fa["test"], fb["test"]) and np.array_equal(fa["train"], fb["train"])

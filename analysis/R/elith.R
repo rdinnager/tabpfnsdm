@@ -74,9 +74,9 @@ load_disdat <- function(bundle, coords = NULL) {
 #' Compare new per-species scores with the reported ones and say which species differ.
 #'
 #' `current` is long: species, model, metric, value. Regions with factor predictors (NSW, CAN, NZ,
-#' SWI) are expected to change for the classical models and default TabPFN: the revision's runners dropped the factors
-#' and this pipeline keeps them, as the submission did (Russell, 2026-11-12). Everything else should
-#' match to `tol`.
+#' SWI) are expected to change for the classical models: the revision's classical runner dropped the factors and this
+#' pipeline keeps them, as the submission did (Russell, 2026-11-12). Default TabPFN saw the factors in the revision too
+#' (it reproduces to 1e-9 on Vulcan, 2026-11-16), so it, and everything else, should match to `tol`.
 elith_regression <- function(new, current, factor_regions = c("NSW", "CAN", "NZ", "SWI"), tol = 1e-6) {
   new <- new[new$regime == "survey", c("species", "model", "metric", "value")]
   names(new)[4] <- "new"
@@ -85,8 +85,8 @@ elith_regression <- function(new, current, factor_regions = c("NSW", "CAN", "NZ"
              all = TRUE)
   m$region <- toupper(sub("[0-9]+$", "", m$species))
   m$diff <- m$new - m$current
-  ## the revision's default-TabPFN runner used the same clean(), so it dropped the factors too
-  m$factors_restored <- m$region %in% factor_regions & m$model %in% c("rf", "maxnet", "gam", "mlp", "default")
+  ## only the classical runner dropped the factors; default TabPFN kept them (exact match on Vulcan, 2026-11-16)
+  m$factors_restored <- m$region %in% factor_regions & m$model %in% c("rf", "maxnet", "gam", "mlp")
   m$status <- ifelse(is.na(m$new) & is.na(m$current), "both_missing",
               ifelse(is.na(m$new), "missing_new",
               ifelse(is.na(m$current), "missing_current",

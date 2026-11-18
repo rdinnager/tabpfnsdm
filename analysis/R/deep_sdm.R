@@ -19,8 +19,7 @@ deep_settings <- function(cfg) {
     reduced = reduced,
     validation = d$validation %||% cfg$paths$validation_species,
     val_share = d$val_share %||% 0.15,
-    fit_args = if (reduced) list(max_epochs = 2L, batch_size = 64L, warmup = 5L, collapse_check = FALSE,
-                                 arch = NULL, threads = 2L)
+    fit_args = if (reduced) list(max_epochs = 2L, batch_size = 64L, warmup = 5L, arch = NULL, threads = 2L)
                else list(max_epochs = as.integer(d$max_epochs %||% 250L)))
 }
 
@@ -33,39 +32,60 @@ deep_dir <- function(cfg) {
   d
 }
 
+#' Where the deep targets get their corpora: the corpus project's chunk files (`chunk_files`, a character vector,
+#' grouped by corpus in their order), or a list of corpora already in memory (tests). Returns the corpus names and a
+#' reader of one corpus, so the joint table is built one corpus at a time (deep_sdm_data(read = )) and no step holds
+#' every corpus at once (the v16 benchmark is tens of GB in R; Vulcan's CPU nodes have about 125 GB).
+deep_corpus_source <- function(x) {
+  if (is.character(x)) {
+    ## unname: targets hands a pattern's files over named by branch, and lapply() + c() would prefix every species
+    ## name with it ("chunk_files_<hash>_1.3HLZN"), which breaks the validation match and the block-fold seed
+    x <- unname(x)
+    corpus <- sub("_chunk[0-9]+[.]rds$", "", basename(x))
+    groups <- split(x, factor(corpus, levels = unique(corpus)))
+    list(names = names(groups), read = function(k) do.call(c, lapply(groups[[k]], readRDS)))
+  } else {
+    nm <- vapply(x, \(cc) cc[[1]]$source, "")
+    list(names = nm, read = function(k) x[[match(k, nm)]])
+  }
+}
+
 #' The validation species of the deep fits: never used for epoch selection, and the species the M3 comparison
 #' scores. In the corpus project they are the species split's set-aside species (`split`: the `species_split`
 #' target, roles in `roles` = `scored_roles`), the same species the finetuned, tuned and unbalanced models are
 #' scored on, as the revision used its frozen finetuning split. Without a split: a CSV (columns corpus, species)
 #' when configured (`deep_sdm: validation` or `paths: validation_species`), else a seeded draw of `val_share` of
-#' each corpus's species.
+#' each corpus's species. `corpora`: chunk files or corpora, as deep_corpus_source() takes.
 deep_validation_species <- function(cfg, corpora, split = NULL, roles = "validation") {
   s <- deep_settings(cfg)
-  if (!is.null(split)) {
+  src <- deep_corpus_source(corpora)
+  ## the reduced twin uses the seeded draw: the toy configuration scores every species, which would leave none to
+  ## select epochs on
+  if (!is.null(split) && !s$reduced) {
     v <- split[split$role %in% roles, c("corpus", "species")]
-    return(v[v$corpus %in% vapply(corpora, \(cc) cc[[1]]$source, ""), ])
+    return(v[v$corpus %in% src$names, ])
   }
   if (!is.null(s$validation) && file.exists(s$validation)) {
     v <- read_csv_plain(s$validation)
     return(v[c("corpus", "species")])
   }
-  out <- lapply(corpora, function(cc) {
-    sp <- sort(names(cc)); n <- max(1L, round(s$val_share * length(sp)))
+  out <- lapply(src$names, function(k) {
+    sp <- sort(names(src$read(k))); n <- max(1L, round(s$val_share * length(sp)))
     pick <- tabpfnsdm:::.with_seed(32639L, sample(sp, n), default_kind = TRUE)
-    data.frame(corpus = cc[[1]]$source, species = sort(pick))
+    data.frame(corpus = k, species = sort(pick))
   })
   do.call(rbind, out)
 }
 
-#' Build and save the joint table of one regime; returns the file path.
+#' Build and save the joint table of one regime, one corpus at a time; returns the file path.
 deep_data_file <- function(cfg, corpora, regime, validation) {
   f <- file.path(deep_dir(cfg), paste0("data_", regime, ".rds"))
   s <- deep_settings(cfg)
   if (!file.exists(f)) {
     if (!s$reduced) guard_slow(cfg, paste0("joint deep-SDM table, ", regime, " (tens of minutes, tens of GB); or put it at ", f),
-                               "a large-memory CPU node")
-    names(corpora) <- vapply(corpora, \(cc) cc[[1]]$source, "")
-    d <- tabpfnsdm::deep_sdm_data(corpora, regime, validation = validation)
+                               "a CPU node with about 64 GB")
+    src <- deep_corpus_source(corpora)
+    d <- tabpfnsdm::deep_sdm_data(src$names, regime, validation = validation, read = src$read)
     tmp <- paste0(f, ".tmp")
     saveRDS(d, tmp, compress = FALSE)
     if (!file.exists(tmp) || file.size(tmp) == 0) stop("empty write: ", tmp)
@@ -74,13 +94,15 @@ deep_data_file <- function(cfg, corpora, regime, validation) {
   f
 }
 
-#' Fit one model x seed on one regime's table, in a fresh R process (R torch and the TabPFN process's PyTorch
-#' cannot share one), and score it. A finished run directory is reused without training.
+#' Fit one model x seed on one regime's table and score it, in a fresh R process: the fit runs the package's Python
+#' trainer through reticulate, and Python's PyTorch must not share a process with R's torch (the MLP comparator).
+#' A finished run directory is reused without training.
 deep_fit_scores <- function(cfg, data_file, model, seed) {
   s <- deep_settings(cfg)
   regime <- sub("^data_(.*)[.]rds$", "\\1", basename(data_file))
   run_dir <- file.path(deep_dir(cfg), sprintf("%s_%s_s%d", model, regime, seed))
-  if (!file.exists(file.path(run_dir, "done.rds")) && !s$reduced)
+  done <- file.path(run_dir, "runs", sprintf("%s_%s_s%d", model, if (regime == "block") "block" else "asis", seed), "done.json")
+  if (!file.exists(done) && !s$reduced)
     guard_slow(cfg, sprintf("%s fit, regime %s, seed %d (1-2 h on a GPU); or put the finished run directory at %s",
                             model, regime, seed, run_dir))
   args <- s$fit_args
@@ -88,12 +110,13 @@ deep_fit_scores <- function(cfg, data_file, model, seed) {
   res <- callr::r(function(data_file, model, seed, run_dir, device, args) {
     d <- readRDS(data_file)
     fit <- do.call(tabpfnsdm::fit_deep_sdm, c(list(data = d, model = model, seed = seed, run_dir = run_dir,
-                                                   device = device, verbose = FALSE), args))
+                                                   device = device), args))
     sc <- tabpfnsdm::score_deep_sdm(d, fit)
     sc$seed <- seed; sc$attempt <- fit$attempt; sc$best_epoch <- fit$best_epoch
     sc
   }, args = list(data_file = data_file, model = model, seed = seed, run_dir = run_dir, device = s$device, args = args),
-  env = c(callr::rcmd_safe_env(), R_LIBS = Sys.getenv("R_LIBS")), timeout = 7 * 24 * 3600)
+  env = c(callr::rcmd_safe_env(), RETICULATE_PYTHON = Sys.getenv("RETICULATE_PYTHON"), R_LIBS = Sys.getenv("R_LIBS")),
+  timeout = 7 * 24 * 3600)
   res
 }
 
@@ -115,9 +138,10 @@ deep_sdm_targets <- function(cfg) {
   if (!s$run) return(list())
   list(
     ## species_split and scored_roles are the corpus project's (corpus.R, R/corpus_finetune.R)
-    targets::tar_target(deep_validation, { contract; deep_validation_species(cfg, corpus_data, species_split, scored_roles) }),
+    ## corpora come from the chunk files one corpus at a time (not the all-corpora corpus_data target)
+    targets::tar_target(deep_validation, { contract; deep_validation_species(cfg, chunk_files, species_split, scored_roles) }),
     targets::tar_target_raw("deep_regime", deep_const(s$regimes)),
-    targets::tar_target(deep_data, deep_data_file(cfg, corpus_data, deep_regime, deep_validation),
+    targets::tar_target(deep_data, deep_data_file(cfg, chunk_files, deep_regime, deep_validation),
                         pattern = map(deep_regime), format = "file"),
     targets::tar_target_raw("deep_model", deep_const(s$models)),
     targets::tar_target_raw("deep_seed", deep_const(s$seeds)),

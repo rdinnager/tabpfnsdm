@@ -15,6 +15,13 @@ project_settings <- function(cfg, project) {
     v <- Sys.getenv(env[[k]])
     if (nzchar(v)) S[[k]] <- v
   }
+  if (project == "sage") {
+    ## TABPFNSDM_SAGE_SPECIES: "all", a count ("100") or a 0-based range ("450-549"); TABPFNSDM_SAGE_MODELS: "default,all_datasets"
+    v <- Sys.getenv("TABPFNSDM_SAGE_SPECIES")
+    if (nzchar(v)) S$benchmark_species <- if (v == "all") "all" else as.integer(strsplit(v, "-", fixed = TRUE)[[1]])
+    v <- Sys.getenv("TABPFNSDM_SAGE_MODELS")
+    if (nzchar(v)) S$benchmark_models <- trimws(strsplit(v, ",", fixed = TRUE)[[1]])
+  }
   S
 }
 
@@ -39,7 +46,15 @@ sage_bench_models <- function(manifest, names, weights_needed = TRUE) {
 #' and R's torch cannot share one) and writes one file per job (temporary file, then rename), so a stopped run
 #' resumes at the next job.
 sage_bench_job <- function(dir, ids, models, out_file, draw = "sage", job_size = 50L, device = "auto") {
-  callr::r(function(dir, ids, models, out_file, draw, job_size, device) {
+  dir.create(dirname(out_file), recursive = TRUE, showWarnings = FALSE)
+  ## resume across stores (e.g. the parallel array in hpc/sage_benchmark.sh): a finished job file for the same
+  ## species and models is kept, not recomputed (files are only ever written whole, by temp + rename)
+  if (file.exists(out_file)) {
+    old <- tryCatch(readRDS(out_file), error = function(e) NULL)
+    if (!is.null(old) && identical(as.integer(vapply(old, `[[`, numeric(1), "species_id")), as.integer(ids)) &&
+        all(vapply(old, function(s) setequal(names(s$pred), names(models)), logical(1)))) return(out_file)
+  }
+  callr::r(function(dir, ids, models, out_file, draw, job_size, device) withCallingHandlers({
     st <- tabpfnsdm::sage_benchmark_setup(dir)
     dr <- tabpfnsdm::sage_benchmark_draws(st, ids, draw = draw, job_size = job_size)
     X <- tabpfnsdm::sage_benchmark_predictors(st)
@@ -57,9 +72,16 @@ sage_bench_job <- function(dir, ids, models, out_file, draw = "sage", job_size =
     if (!file.exists(tmp) || file.size(tmp) == 0) stop("empty write: ", tmp)
     file.rename(tmp, out_file)
     out_file
-  }, args = list(dir = dir, ids = ids, models = models, out_file = out_file, draw = draw, job_size = job_size,
-                 device = device),
+  }, error = function(e) {
+    ## a Python exception carries objects the parent cannot unserialise, which callr reports as "R crashed";
+    ## print the real message to the job's log and re-raise it as a plain error
+    message("[sage job ", ids[1], "] ", conditionMessage(e))
+    stop(paste0("sage job ", ids[1], ": ", conditionMessage(e)), call. = FALSE)
+  }),
+  args = list(dir = dir, ids = ids, models = models, out_file = out_file, draw = draw, job_size = job_size,
+              device = device),
   env = c(callr::rcmd_safe_env(), RETICULATE_PYTHON = Sys.getenv("RETICULATE_PYTHON"), R_LIBS = Sys.getenv("R_LIBS")),
+  stdout = paste0(out_file, ".log"), stderr = "2>&1",
   timeout = 7 * 24 * 3600)
 }
 

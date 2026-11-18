@@ -9,16 +9,21 @@ write_toy_benchmark(dir, n_species = 3L, seed = 32639L)
 \arguments{
 \item{dir}{Directory to write into.}
 
-\item{n_species}{Species per corpus.}
+\item{n_species}{Scored species per corpus.}
 
 \item{seed}{Random seed.}
 }
 \value{
-The corpus file paths, invisibly.
+The corpus directories, invisibly.
 }
 \description{
-Two corpora (\code{toyA}, \code{toyB}) of simulated species (\code{\link[=simulate_sdm_corpus]{simulate_sdm_corpus()}}) carrying the
-24 contract predictors (the five simulated ones plus smooth functions of position and noise
-under the remaining names), coordinates, and no training row in a survey-site cell. For
-testing pipelines end to end without the real release.
+Two corpora (\code{toyA}, \code{toyB}) in the release layout \code{\link[=read_benchmark]{read_benchmark()}} reads:
+\verb{<dir>/<corpus>/train_env.parquet}, \code{test_env.parquet} and \code{species.csv}. Species are
+simulated (\code{\link[=simulate_sdm_corpus]{simulate_sdm_corpus()}}) and carry the 24 contract predictors (the five simulated
+ones plus smooth functions of position and noise under the remaining names). Training rows
+sit at the centres of 30-arc-second cells of the CHELSA grid, with that cell's \code{row}, \code{col};
+none lies in a survey-site cell. The tables carry the season columns and \code{survey_months}, as
+the release does. One extra species per corpus is marked \code{scored = False} in \code{species.csv}
+but kept in the tables, so the scored-only filter is exercised. For testing pipelines end to
+end without the real release; needs the arrow package.
 }

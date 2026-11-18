@@ -11,6 +11,9 @@ S <- cfg$corpus %||% list()
 toy <- isTRUE(S$toy)
 slow <- function(what, how = "a GPU node (see hpc/README.md)") if (!toy) guard_slow(cfg, what, how)
 scored_roles <- unlist(S$scored_roles %||% "validation")
+## disdat is scored on all its set-aside species, validation + test (84; Russell 2026-11-16, "All 84"), as in the elith
+## project (run: elith_scored_roles); every other source on `scored_roles`
+roles_for <- function(cp) if (identical(cp, "disdat")) unlist(cfg$run$elith_scored_roles %||% c("validation", "test")) else scored_roles
 tar_option_set(packages = "tabpfnsdm", error = "stop",
                controller = if (cfg$run$workers > 1) crew::crew_controller_local(workers = cfg$run$workers,
                                                                               seconds_idle = 60))
@@ -19,18 +22,31 @@ if (project_mode(cfg, "corpus") == "load") {
   list(tar_target(scores_file, released_path(cfg, "corpus", "scores.csv"), format = "file"))
 } else {
   c(Filter(Negate(is.null), list(
-    tar_target(corpora,tabpfnsdm::benchmark_corpora(cfg$paths$benchmark)),
-    tar_target(corpus_data, tabpfnsdm::read_benchmark(cfg$paths$benchmark, corpora),
+    ## `corpus: corpora:` limits the run to named corpora (e.g. the parity run on the revision's corpora, whose folder
+    ## also holds sage.rds); default: every corpus in the release
+    tar_target(corpora, {
+      all <- tabpfnsdm::benchmark_corpora(cfg$paths$benchmark)
+      want <- unlist(S$corpora)
+      if (length(want) && length(miss <- setdiff(want, all))) stop("corpora not in the release: ", paste(miss, collapse = ", "))
+      if (length(want)) intersect(all, want) else all
+    }),
+    ## read, check and chunk each corpus in batches of species (R/corpus_chunks.R), so no worker holds a whole corpus:
+    ## the data contract stops the build at a failing corpus before any model runs on it, and its chunk files are put
+    ## in place only when every batch has passed. `corpus: read_rows:` caps the training rows read at once.
+    tar_target(corpus_build, build_corpus_chunks(cfg$paths$benchmark, corpora, out_path(cfg, "corpus", "chunks"),
+                                                 cfg$run$chunk, max_rows = S$read_rows %||% 2e6),
                pattern = map(corpora), iteration = "list"),
-    ## the data contract: a failing corpus stops the build here, before any model runs on it
-    tar_target(contract, check_corpus(corpus_data), pattern = map(corpus_data)),
+    tar_target(contract, corpus_build$contract, pattern = map(corpus_build)),
     tar_target(contract_file, write_csv_atomic(contract, out_path(cfg, "corpus", "contract.csv")), format = "file"),
-    ## chunk files: written only after the corpus passed its contract; one branch per chunk downstream
+    ## chunk files: one branch per chunk downstream (a deleted chunk file: invalidate corpus_build to rewrite it)
     tar_target(chunk_files, {
-      contract
-      write_species_chunks(corpus_data, out_path(cfg, "corpus", "chunks"), corpus_data[[1]]$source, cfg$run$chunk)
-    }, pattern = map(corpus_data, contract), format = "file"),
-    tar_target(chunk_list, chunk_files),
+      f <- corpus_build$files
+      if (!all(file.exists(f))) stop("chunk files missing; run tar_invalidate(corpus_build): ", paste(f[!file.exists(f)], collapse = ", "))
+      f
+    }, pattern = map(corpus_build), format = "file"),
+    ## `corpus: piece: "k/n"` keeps only every n-th chunk (k = 1..n), so one corpus can be split over n jobs, each
+    ## with its own store and output; the pieces' scores and site files are merged afterwards. Default: all chunks.
+    tar_target(chunk_list, chunk_piece(chunk_files, S$piece)),
     tar_target(classical, {
       sp <- readRDS(chunk_list)
       classical_species_list(sp, sp[[1]]$source, unlist(cfg$run$classical), unlist(cfg$run$regimes),
@@ -62,10 +78,15 @@ if (project_mode(cfg, "corpus") == "load") {
       slow(paste("finetuning", train_rows$model), "a GPU node (hours per model)")
       train_finetune(train_rows, all_chunks, species_split, S, device = cfg$run$tabpfn_device)
     }, pattern = map(train_rows), format = "file", deployment = "main"),
+    ## weights trained outside this store (hpc/finetune_array.sh): hash them, so the scores rerun when a file changes
+    if (!isTRUE(S$train_finetunes)) tar_target(weights_index, {
+      w <- manifest$weights[file.exists(manifest$weights)]
+      if (length(w)) file_index(w) else data.frame(file = character(), md5 = character())
+    }, cue = tar_cue("always")),
     tar_target(finetuned, if (isTRUE(S$score_finetunes %||% cfg$run$finetuned)) {
-      if (isTRUE(S$train_finetunes)) weights
+      if (isTRUE(S$train_finetunes)) weights else weights_index
       sp <- readRDS(chunk_list); cp <- sp[[1]]$source
-      sp <- scored_species(sp, cp, species_split, scored_roles)
+      sp <- scored_species(sp, cp, species_split, roles_for(cp))
       if (!length(sp)) return(NULL)
       slow(paste("scoring finetuned TabPFN on", cp))
       finetuned_species_list(sp, cp, manifest, cfg$run$tabpfn_device,
@@ -82,12 +103,12 @@ if (project_mode(cfg, "corpus") == "load") {
       out_path(cfg, "corpus", "rf_tune_settings.csv")), format = "file"),
     tar_target(rf_tuned, if (isTRUE(S$rf_tuned)) {
       sp <- readRDS(all_chunk_list); cp <- sp[[1]]$source
-      rf_tuned_species_list(scored_species(sp, cp, species_split, scored_roles), cp, rf_tune)
+      rf_tuned_species_list(scored_species(sp, cp, species_split, roles_for(cp)), cp, rf_tune)
     }, pattern = map(all_chunk_list)),
     ## ---- M5: TabPFN on the full, unbalanced training table (GPU), both survey tests, set-aside species
     tar_target(unbalanced, if (isTRUE(S$unbalanced)) {
       sp <- readRDS(all_chunk_list); cp <- sp[[1]]$source
-      sp <- scored_species(sp, cp, species_split, scored_roles)
+      sp <- scored_species(sp, cp, species_split, roles_for(cp))
       if (!length(sp)) return(NULL)
       slow(paste("unbalanced TabPFN on", cp))
       tabpfn_species_list(sp, cp, regimes = intersect(c("survey", "block"), unlist(cfg$run$regimes)),

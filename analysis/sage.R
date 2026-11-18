@@ -72,8 +72,11 @@ corpus <- list(
 bench_models <- unlist(S$benchmark_models %||% "default")
 benchmark <- if (isTRUE(S$benchmark %||% TRUE)) list(
   tar_target(bench_setup, {sage_species_file; tabpfnsdm::sage_benchmark_setup(sage_dir)}),
-  tar_target(bench_ids, { n <- nrow(bench_setup$species)
-    if (is.numeric(S$benchmark_species)) seq_len(min(n, S$benchmark_species)) - 1L else seq_len(n) - 1L }),
+  ## benchmark_species: all, a count (the first n), or [from, to] (0-based ids, e.g. a smoke run on chosen jobs)
+  tar_target(bench_ids, { n <- nrow(bench_setup$species); b <- unlist(S$benchmark_species)
+    if (is.numeric(b) && length(b) == 2) { lo <- max(0L, as.integer(b[1])); hi <- min(n - 1L, as.integer(b[2]))
+      if (lo > hi) integer() else seq.int(lo, hi) }
+    else if (is.numeric(b)) seq_len(min(n, b)) - 1L else seq_len(n) - 1L }),
   ## one branch per job of `job_size` species, the grouping SAGE's own runs used (its random draws depend on it)
   tar_target(bench_jobs, unname(split(bench_ids, bench_ids %/% (S$job_size %||% 50L)))),
   tar_target(bench_job_files, {

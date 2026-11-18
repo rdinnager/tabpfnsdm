@@ -2,16 +2,20 @@
 % Please edit documentation in R/benchmark.R
 \name{benchmark_predictors}
 \alias{benchmark_predictors}
-\title{Predictors of the rebuilt survey benchmark}
+\title{Predictors of the survey benchmark}
 \usage{
-benchmark_predictors()
+benchmark_predictors(release = c("v16", "legacy"))
+}
+\arguments{
+\item{release}{\code{"v16"} (the rebuilt benchmark) or \code{"legacy"} (the revision's corpora).}
 }
 \value{
-A character vector of 24 predictor names.
+A character vector of predictor names (24 for \code{"v16"}, 23 for \code{"legacy"}).
 }
 \description{
-The 20 CHELSA V2.1 (1981-2010) variables and 4 EarthEnv topographic layers every corpus of
-the rebuilt benchmark carries, as decided for \code{sdm-survey-benchmark}. The data-contract check
-compares a release against this list; pass your own to \code{\link[=check_benchmark]{check_benchmark()}} if the release
-names them differently.
+\code{"v16"}: the 20 CHELSA V2.1 (1981-2010) variables and 4 EarthEnv topographic layers every
+corpus of the rebuilt benchmark carries, as decided for \code{sdm-survey-benchmark}.
+\code{"legacy"}: the 19 bioclimatic variables and the same 4 topographic layers of the corpora the
+paper's revision used. The data-contract check compares a corpus against one of these lists;
+pass your own to \code{\link[=check_benchmark]{check_benchmark()}} if a release names them differently.
 }

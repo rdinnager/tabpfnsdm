@@ -149,9 +149,63 @@ def _nearest_km(sites, pts, chunk=4000):
     return out
 
 
+_BLOCK_CACHE = {}
+
+
+def _block_pre(train_xy, test_xy, block_km, gap_km):
+    """What block_cv_folds() needs that does not depend on the random fold assignment, computed
+    once per task (2026-11-17: recomputing it every epoch made block-CV finetuning ~10x slower).
+    Exact: the same per-pair distances, compared with the same threshold."""
+    key = (id(train_xy), id(test_xy), block_km, gap_km)
+    hit = _BLOCK_CACHE.get(key)
+    if hit is not None and hit["train_xy"] is train_xy and hit["test_xy"] is test_xy:
+        return hit
+    lat0 = float(np.median(np.concatenate([train_xy[:, 1], test_xy[:, 1]])))
+    tb = _block_ids(train_xy, lat0, block_km)
+    sb = _block_ids(test_xy, lat0, block_km)
+    ub = list(dict.fromkeys(sb))
+    pos = {b: i for i, b in enumerate(ub)}
+    sb_idx = np.array([pos[b] for b in sb], dtype=np.int64)
+    tb_idx = np.array([pos.get(b, -1) for b in tb], dtype=np.int64)
+    ptr, pte = _xyz_km(train_xy), _xyz_km(test_xy)
+    ci, cj = [], []          # (site, train row) pairs at most gap_km apart
+    for st in range(0, len(ptr), 4000):
+        d = np.sqrt(((ptr[st:st + 4000][:, None, :] - pte[None, :, :]) ** 2).sum(-1))
+        jj, ii = np.nonzero(d <= gap_km)
+        ci.append(ii)
+        cj.append(jj + st)
+    hit = dict(train_xy=train_xy, test_xy=test_xy, ub=ub, sb_idx=sb_idx, tb_idx=tb_idx,
+               close_site=np.concatenate(ci) if ci else np.empty(0, np.int64),
+               close_train=np.concatenate(cj) if cj else np.empty(0, np.int64))
+    _BLOCK_CACHE[key] = hit
+    return hit
+
+
 def block_cv_folds(train_xy, test_xy, block_km=50.0, gap_km=10.0, k=5, rng=None):
     """Folds as survey_block_cv(): sites' 50 km blocks assigned at random to k folds; a fold's
-    context is the rows outside its blocks and more than gap_km from every one of its sites."""
+    context is the rows outside its blocks and more than gap_km from every one of its sites.
+    The fold-independent geometry is cached per task (_block_pre); the folds and the random
+    draws are identical to _block_cv_folds_reference()."""
+    rng = np.random.default_rng() if rng is None else rng
+    pre = _block_pre(train_xy, test_xy, block_km, gap_km)
+    assign = rng.permutation(np.resize(np.arange(1, k + 1), len(pre["ub"])))
+    site_fold = assign[pre["sb_idx"]]
+    tb_idx = pre["tb_idx"]
+    train_fold = np.where(tb_idx >= 0, assign[np.maximum(tb_idx, 0)], 0)
+    close_fold = site_fold[pre["close_site"]]
+    folds = []
+    for f in range(1, k + 1):
+        ti = np.flatnonzero(site_fold == f)
+        if not len(ti):
+            continue
+        keep = train_fold != f
+        keep[pre["close_train"][close_fold == f]] = False
+        folds.append(dict(fold=f, test=ti, train=np.flatnonzero(keep)))
+    return folds
+
+
+def _block_cv_folds_reference(train_xy, test_xy, block_km=50.0, gap_km=10.0, k=5, rng=None):
+    """The uncached original of block_cv_folds(), kept for the equivalence test."""
     rng = np.random.default_rng() if rng is None else rng
     lat0 = float(np.median(np.concatenate([train_xy[:, 1], test_xy[:, 1]])))
     tb = _block_ids(train_xy, lat0, block_km)

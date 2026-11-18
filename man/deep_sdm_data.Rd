@@ -8,22 +8,28 @@ deep_sdm_data(
   corpora,
   regime = c("survey", "block"),
   validation = NULL,
-  predictors = NULL
+  predictors = NULL,
+  read = NULL
 )
 }
 \arguments{
 \item{corpora}{A list of corpora, each a named list of species as from \code{\link[=read_benchmark]{read_benchmark()}}
-(\code{train}, \code{test}, \code{train_xy}, \code{test_xy}, \code{source}). Names of the outer list, or each
-species' \code{source}, give the corpus names.}
+(\code{train}, \code{test}, \code{train_xy}, \code{test_xy}, \code{source}); names of the outer list, or each
+species' \code{source}, give the corpus names. With \code{read}: a character vector of corpus names.}
 
 \item{regime}{\code{"survey"} or \code{"block"}.}
 
 \item{validation}{Validation species, never used for training-time model selection: a data
 frame with columns \code{corpus} and \code{species}, or a character vector of \code{"corpus/species"}.
+Every one must be a species of the corpora given (an error otherwise).
 \code{NULL} means none.}
 
 \item{predictors}{Predictor columns; default the columns of the first species' training table
 other than \code{occ}.}
+
+\item{read}{Optional function of one corpus name returning that corpus (a named list of
+species), e.g. \code{function(k) read_benchmark(dir, k)}. The result is the same as passing the
+corpora themselves, in the order of \code{corpora}.}
 }
 \value{
 An object of class \code{deep_sdm_data}: \code{x_train} (matrix, cells x predictors), \code{x_test}
@@ -53,11 +59,19 @@ its training rows and has no test pairs.
 
 Every corpus must carry the same predictors; that shared feature set is the deep SDMs'
 structural limit (TabPFN needs none).
+
+The table is built one corpus at a time. With \code{read}, each corpus is read only when its turn
+comes and released once its cells are de-duplicated, so memory peaks near the finished table
+plus the largest corpus rather than every corpus at once (the full benchmark runs to tens of
+GB in R).
 }
 \examples{
 sim <- simulate_sdm_corpus(n_species = 2)
 d <- deep_sdm_data(list(toy = sim$species))
 d
+## one corpus at a time
+d2 <- deep_sdm_data("toy", read = function(k) sim$species)
+identical(d, d2)
 }
 \seealso{
 \code{\link[=fit_deep_sdm]{fit_deep_sdm()}}, \code{\link[=read_deep_export]{read_deep_export()}}

@@ -10,7 +10,8 @@ benchmark_corpora(dir)
 \item{dir}{Release directory.}
 }
 \value{
-Corpus names (files \verb{<corpus>.rds} with a \verb{<corpus>_coords.rds} beside them or not).
+Corpus names: subdirectories holding \code{train_env.parquet}, and files \verb{<corpus>.rds}
+of the older format.
 }
 \description{
 The corpora in a release directory

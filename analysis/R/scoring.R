@@ -127,9 +127,12 @@ tabpfn_species_list <- function(species, corpus, regimes = c("survey", "block"),
 }
 
 #' Stop the pipeline when a corpus fails its data contract; return the check table otherwise.
-check_corpus <- function(species, predictors = NULL, stop_on_fail = TRUE) {
-  chk <- tabpfnsdm::check_benchmark(species, predictors %||% tabpfnsdm::benchmark_predictors())
+#' `release = "auto"` takes the contract from the corpus's format: the v16 release (24 predictors, survey-site cells
+#' checked) or the revision's legacy corpora (23 predictors, no site-cell check, coordinates optional).
+check_corpus <- function(species, predictors = NULL, stop_on_fail = TRUE, release = "auto", ...) {
+  chk <- tabpfnsdm::check_benchmark(species, predictors, release = release, ...)
   chk$corpus <- if (length(species)) species[[1]]$source else NA_character_
+  chk$release <- attr(chk, "release")
   if (stop_on_fail && !attr(chk, "ok")) {
     bad <- chk[!chk$ok, ]
     stop(sprintf("corpus %s fails its data contract (%d checks): %s", chk$corpus[1], nrow(bad),
@@ -139,6 +142,16 @@ check_corpus <- function(species, predictors = NULL, stop_on_fail = TRUE) {
 }
 
 chunk_names <- function(x, size) unname(split(x, ceiling(seq_along(x) / size)))
+
+#' Piece k of n of a set of chunk files ("k/n", k = 1..n): every n-th chunk, starting at the k-th, in the files'
+#' sorted order, so the n pieces partition the chunks. NULL or "" keeps them all.
+chunk_piece <- function(files, piece = NULL) {
+  if (is.null(piece) || !nzchar(piece)) return(files)
+  kn <- as.integer(strsplit(as.character(piece), "/", fixed = TRUE)[[1]])
+  if (length(kn) != 2 || anyNA(kn) || kn[2] < 1 || kn[1] < 1 || kn[1] > kn[2]) stop("piece must be \"k/n\" with 1 <= k <= n: ", piece)
+  files <- sort(files)
+  files[(seq_along(files) - 1L) %% kn[2] == kn[1] - 1L]
+}
 
 #' Write a dataset's species to small chunk files, one per branch, so that a worker receives only its
 #' chunk (shipping a whole corpus to every worker crashed the crew workers on the 325 MB Elith et al.

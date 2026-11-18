@@ -97,6 +97,11 @@ test_that("SAGE's own draws are reproduced through Python when available", {
   ## the R draw makes different, but equally sized, draws
   r <- sage_benchmark_draws(st, 0:5, cap = 100L, draw = "r", job_size = 3L)
   expect_identical(lengths(lapply(a, `[[`, "pres")), lengths(lapply(r, `[[`, "pres")))
+  ## a species with ONE presence (SAGE has some): the vectors must reach Python as sequences, not scalars
+  one <- reticulate::py_to_r(.sage_py()(.py_vec(7), .py_vec(c(7, 8, 9)), .py_vec(c(7, 8, 9)), 100L, 0L, 1L,
+                                        reticulate::r_to_py(list()), FALSE))
+  expect_identical(as.numeric(unlist(one$pres)), 7)
+  expect_length(unlist(one$bg), 1L)
 })
 
 test_that("SAGE benchmark data are normalised as SAGE does and keep the in-range test plots", {

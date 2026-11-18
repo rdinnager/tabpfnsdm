@@ -1,0 +1,116 @@
+# Smoke configuration: the real inputs at small scale, to check a slow project end to end on its hardware (GPU,
+# memory, paths) before the full run. Use with TABPFNSDM_CONFIG=config_smoke.yaml and a separate output folder and
+# store (TABPFNSDM_OUTPUT, TABPFNSDM_STORE).
+# Analysis configuration. Every path can be overridden by an environment variable
+# (TABPFNSDM_BENCHMARK, TABPFNSDM_DISDAT_BUNDLE, TABPFNSDM_DISDAT_COORDS, TABPFNSDM_REFERENCE, TABPFNSDM_RELEASED,
+# TABPFNSDM_WEIGHTS, TABPFNSDM_OUTPUT), and every mode by TABPFNSDM_MODE_<PROJECT>.
+paths:
+  benchmark: data/benchmark            # the sdm-survey-benchmark release (15 corpora + coordinate sidecars)
+  disdat_bundle: data/disdat_bundle.rds  # optional: the revision's prepared bundle, only to check the raw-data build
+  disdat_coords: data/disdat_coords.rds  # optional: its coordinate sidecar, for the same check
+  reference: data/reference            # the revision's reported per-species results, for regression checks
+  released: data/released              # released results (Zenodo), read in "load" mode
+  weights: data/weights                # finetuned TabPFN weights, one file per model
+  output: output
+
+# compute = run it; load = read the released results. The finetuned models always need their
+# (re)trained weights: every finetune retrains for the rerun.
+modes:
+  corpus: compute
+  elith: compute
+  sage: compute
+  reptiles: compute
+  simulation: compute
+  paper: compute
+
+run:
+  workers: 8                 # local CPU workers (crew)
+  classical: [rf, maxnet, gam, mlp]
+  regimes: [survey, block, holdout_random, holdout_spatial]   # hold-outs: tabpfnsdm::holdout_splits()
+  elith_regimes: [survey, block, holdout_random, holdout_spatial]   # the same hold-out rule as the corpora
+  tabpfn: true               # default TabPFN; on real corpora this is a GPU job
+  tabpfn_device: auto
+  finetuned: false           # score finetuned weights (needs the weights files and a GPU)
+  allow_slow: false         # slow steps (GPU, finetuning, full-scale simulation) need TABPFNSDM_ALLOW_SLOW=true
+  nsim: 1000                 # bootstrap draws in the joint models
+  chunk: 8                   # species per branch
+
+# The 37 finetuned models of the rerun (Russell, 2026-11-12): one per survey source, one on all 17,
+# one leaving each out, one block-CV-trained on all 17, and one on the reptiles (validation only).
+finetunes:
+  survey_sources: [abmi, ausplots, czech, fithian, glc2023, naamp, neon, nwca, sebms, snapshot_usa,
+                   swiss, taiwan, uk, wcbs, wet_tropics, disdat, sage]
+  reptile_only: true
+
+# The corpus project's cross-dataset steps (analysis/corpus.R): the species split, the finetunes (trained on the
+# "finetune" species only), and R1.4 tuned RF and M5 unbalanced TabPFN, all scored on the set-aside species.
+# Finetuning and unbalanced TabPFN are GPU jobs and tuned RF is a long CPU job: all are guarded (run: allow_slow).
+corpus:
+  toy: false
+  train_finetunes: false     # train the 36 non-reptile finetunes (GPU, hours each)
+  score_finetunes: false     # score them (needs the weights)
+  rf_tuned: false            # R1.4: tune RF per dataset on 20 finetuning species, 27 settings
+  rf_n_select: 20
+  unbalanced: false          # M5: TabPFN on the full, unbalanced training table
+  scored_roles: [validation] # which split roles every finetuned / tuned / unbalanced comparison is made on
+  finetune:                  # the rerun's recipe (hpc/jobs/e7-*.sh)
+    total: 2258              # tasks per epoch shared equally across sources (all-datasets, leave-one-out)
+    target_per_source: 2270  # tasks per epoch for a per-dataset model
+    epochs: 40
+
+# The simulation project (analysis/simulation.R). Paths to raw inputs; every path can also be set by the
+# environment variable named alongside. Sizes are the defaults proposed 2026-11-13 (to be confirmed by Russell).
+simulation:
+  toy: false
+  chelsa_dir: data/chelsa-bioclim-1981-2010     # CHELSA V2.1 bio01-bio19, 1981-2010 (TABPFNSDM_CHELSA_DIR)
+  chelsa_dem: data/chelsa-dem/dem_latlong.sdat   # CHELSA input DEM, for the land mask
+  worldclim_5m: data/worldclim-5m/wc2.1_5m_bio_1.tif
+  effort_points: output/reptiles/reptile_occurrences.parquet   # GBIF reptile records, written by the reptiles project
+  n_windows: 40     # windows tried for each pool (about a third have enough land and records)
+  n_train: 20       # training species per arm
+  n_eval: 10         # evaluation species per arm (60 at each of five bias levels)
+  epochs: 1
+  target_per_source: 20
+  max_steps: 4
+  workers: 7
+
+# M3: the multi-species deep SDMs (tabpfnsdm::fit_deep_sdm()), one network per model x regime x seed on all corpora.
+# Slow (GPU, 1-2 h per fit): runs only with `run: allow_slow: true` or when its run directory already holds the
+# finished fit (output/corpus/deep/<model>_<regime>_s<seed>/done.rds).
+deep_sdm:
+  run: true
+  models: [deepsdm, masksdm]
+  regimes: [survey, block]
+  seeds: [32639, 32640, 32641]
+  device: cuda
+  max_epochs: 250
+  validation: ~               # CSV (corpus, species) of validation species; default paths: validation_species,
+                              # else a seeded 15 % of each corpus
+
+# The sage project (analysis/sage.R): SAGE from the user's download of its data (Zenodo 21297133).
+sage:
+  toy: false
+  dir: data/sage                       # the SAGE data folder: predictors/, targets/, range_masks_1km/ (TABPFNSDM_SAGE_DIR)
+  n_species: 300                       # the SAGE corpus
+  benchmark: true                      # also SAGE's own benchmark, all 5,771 species
+  benchmark_species: all               # or a number, for the first n species
+  benchmark_models: [default, all_datasets]   # default TabPFN and finetuned models from the manifest
+  draw: sage                           # sage = SAGE's own random draws (needs Python torch); r = R's generator
+  job_size: 50                         # species per job in SAGE's runs (its draws depend on the grouping)
+  deepsdm_predictions: ~               # the DeepSDM's test predictions in SAGE's format (TABPFNSDM_SAGE_DEEPSDM)
+  reference_corpus: ~                  # optional: the revision's sage.rds, for the row-for-row check (TABPFNSDM_SAGE_REFERENCE)
+  reference_coords: ~                  # optional: its sage_coords.rds
+
+# The reptiles project (analysis/reptiles.R): GBIF reptile records x expert range polygons (licensed).
+reptiles:
+  toy: false
+  occurrences: data/reptiles/reptile_benchmark_occurrences.parquet   # TABPFNSDM_REPTILE_OCC
+  ranges: data/reptiles/reptile_benchmark_ranges.gpkg                 # IUCN / GARD polygons; TABPFNSDM_REPTILE_RANGES
+  chelsa_dir: ~                        # default: simulation: chelsa_dir (TABPFNSDM_CHELSA_DIR)
+  env_cells: ~                         # optional: an earlier CHELSA extraction (.rds), skipping the slow step
+  n_species: 800
+  n_finetune: 600
+  classical: false                     # classical models on the held-out species too
+  train_finetune: false                # train the reptile-only finetune here (GPU); otherwise its weights file must exist
+  finetune: {}                         # arguments for tabpfnsdm::finetune_tabpfn_sdm() (default: the paper's recipe)
+  reference_corpus: ~                  # optional: the revision's e2/reptile_corpus.rds (TABPFNSDM_REPTILE_REFERENCE)

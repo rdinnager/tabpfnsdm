@@ -15,7 +15,8 @@ fit_comparators(
   seed = 32639L,
   response = "occ",
   rf_setting = NULL,
-  gam_formula = NULL
+  gam_formula = NULL,
+  time_limit = getOption("tabpfnsdm.fit_time_limit", 7200)
 )
 }
 \arguments{
@@ -50,6 +51,11 @@ unlimited nodes).}
 \item{gam_formula}{Optional GAM formula (a formula or a string with \code{occ} on the left), used
 instead of the automatic one, e.g. a region formula from \code{\link[=elith_gam_formula]{elith_gam_formula()}}. Factor
 predictors it names must be factors in the data.}
+
+\item{time_limit}{Seconds allowed for fitting each model (default 2 hours, or the option
+\code{tabpfnsdm.fit_time_limit}; \code{Inf} for none). A fit that runs longer stops with an error, so a
+caller that records failures (as the paper's runners do) scores it as failed. Added because one
+GAM's REML iterations cycled without converging for 12+ hours (Russell 2026-11-17).}
 }
 \value{
 An object of class \code{sdm_comparators}: a list of fitted models plus the
@@ -69,11 +75,18 @@ stratified bootstrap of \code{n_presence} presences and \code{n_presence} backgr
 are balanced within every tree. Other settings are randomForest's defaults.
 \item \strong{\code{maxnet}}: \code{maxnet::maxnet()} with the default feature classes for the number of
 presences (\code{maxnet.formula(classes = "default")}) and regularisation multiplier 1;
-predictions on the cloglog scale.
+predictions on the cloglog scale. If that fit fails (glmnet cannot complete the
+regularisation path), it is refitted without hinge features, then with regularisation
+multiplier 2, then 4; the step used is the fit's attribute \code{"maxnet_fallback"}.
 \item \strong{\code{gam}}: \code{mgcv::gam()}, binomial with logit link, REML, a thin-plate smooth per
 numeric predictor (\code{s(x, k = k)}, with \code{k = min(max_k, max(3, n_unique - 1))} and
 \code{max_k} 5 when there are more than 12 predictors, else 10) and factors as parametric
 terms. Presences have weight 1 and background \code{n_presence / n_background}.
+}
+
+For MaxNet and the automatic GAM, predictors with a single value in the training rows are dropped
+first: they carry no information and make both fail.
+\itemize{
 \item \strong{\code{mlp}}: an R \code{torch} network with two hidden layers (width \code{w} and \code{w / 2}), batch
 normalisation, ReLU and dropout 0.3, trained by Adam (learning rate 1e-3, weight decay
 1e-4) on inverse-frequency class-weighted cross-entropy in mini-batches, for up to 200

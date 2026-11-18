@@ -17,7 +17,9 @@ A formula.
 \description{
 A thin-plate smooth per numeric predictor and a parametric term per factor. The basis
 size is \code{min(max_k, max(3, n_unique - 1))}, with \code{max_k} 5 when there are more than 12
-predictors and 10 otherwise (\code{make_auto_gam_formula()} in the paper's code).
+predictors and 10 otherwise (\code{make_auto_gam_formula()} in the paper's code). A numeric
+predictor with fewer distinct values than that basis size (two values, say) gets a linear
+term instead, since mgcv cannot fit the smooth.
 }
 \examples{
 sdm_gam_formula(simulate_sdm_corpus()$species[[1]]$train)

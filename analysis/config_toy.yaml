@@ -19,6 +19,7 @@ run:
   workers: 4
   classical: [rf, maxnet, gam, mlp]
   regimes: [survey, block, holdout_random, holdout_spatial]   # hold-outs: tabpfnsdm::holdout_splits()
+  elith_scored_roles: [validation, test, finetune]   # toy only: as corpus.scored_roles, too few set-aside species
   tabpfn: true
   tabpfn_device: cpu
   finetuned: false
@@ -37,7 +38,7 @@ corpus:
   rf_tuned: true
   rf_n_select: 2
   unbalanced: true
-  scored_roles: [validation]
+  scored_roles: [validation, finetune]   # toy only: 2 set-aside species per dataset are too few for the paper's mixed models
   finetune:
     total: 8
     target_per_source: 4

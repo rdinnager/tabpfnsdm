@@ -11,11 +11,16 @@
 #'   are balanced within every tree. Other settings are randomForest's defaults.
 #' * **`maxnet`**: `maxnet::maxnet()` with the default feature classes for the number of
 #'   presences (`maxnet.formula(classes = "default")`) and regularisation multiplier 1;
-#'   predictions on the cloglog scale.
+#'   predictions on the cloglog scale. If that fit fails (glmnet cannot complete the
+#'   regularisation path), it is refitted without hinge features, then with regularisation
+#'   multiplier 2, then 4; the step used is the fit's attribute `"maxnet_fallback"`.
 #' * **`gam`**: `mgcv::gam()`, binomial with logit link, REML, a thin-plate smooth per
 #'   numeric predictor (`s(x, k = k)`, with `k = min(max_k, max(3, n_unique - 1))` and
 #'   `max_k` 5 when there are more than 12 predictors, else 10) and factors as parametric
 #'   terms. Presences have weight 1 and background `n_presence / n_background`.
+#'
+#' For MaxNet and the automatic GAM, predictors with a single value in the training rows are dropped
+#' first: they carry no information and make both fail.
 #' * **`mlp`**: an R `torch` network with two hidden layers (width `w` and `w / 2`), batch
 #'   normalisation, ReLU and dropout 0.3, trained by Adam (learning rate 1e-3, weight decay
 #'   1e-4) on inverse-frequency class-weighted cross-entropy in mini-batches, for up to 200
@@ -42,6 +47,10 @@
 #'   setting of [tune_rf()]. `mtry` is capped at the number of predictors. `NULL` (default)
 #'   is the paper's RF: randomForest's defaults (`mtry = floor(sqrt(p))`, `nodesize = 1`,
 #'   unlimited nodes).
+#' @param time_limit Seconds allowed for fitting each model (default 2 hours, or the option
+#'   `tabpfnsdm.fit_time_limit`; `Inf` for none). A fit that runs longer stops with an error, so a
+#'   caller that records failures (as the paper's runners do) scores it as failed. Added because one
+#'   GAM's REML iterations cycled without converging for 12+ hours (Russell 2026-11-17).
 #' @param mlp_widths Candidate MLP hidden widths; the paper's are 32, 64 and 128.
 #' @param mlp_device `"cpu"` or `"cuda"` for the MLP.
 #' @return An object of class `sdm_comparators`: a list of fitted models plus the
@@ -60,7 +69,8 @@
 fit_comparators <- function(presences, background = NULL, predictors = NULL,
                             models = c("rf", "maxnet", "gam", "mlp"), gam_max_k = NULL,
                             mlp_widths = c(32L, 64L, 128L), mlp_device = "cpu", seed = 32639L,
-                            response = "occ", rf_setting = NULL, gam_formula = NULL) {
+                            response = "occ", rf_setting = NULL, gam_formula = NULL,
+                            time_limit = getOption("tabpfnsdm.fit_time_limit", 7200)) {
   models <- unique(match.arg(models, c("rf", "maxnet", "gam", "mlp"), several.ok = TRUE))
   tab <- .pb_table(presences, background, predictors, response)
   ok <- stats::complete.cases(tab$x)
@@ -74,12 +84,12 @@ fit_comparators <- function(presences, background = NULL, predictors = NULL,
   d <- data.frame(occ = factor(ifelse(y == 1L, "yes", "no"), levels = c("no", "yes")), x,
                   check.names = FALSE)
   fits <- lapply(stats::setNames(models, models), function(m) {
-    .with_seed(seed, switch(m,
+    .with_time_limit(time_limit, m, .with_seed(seed, switch(m,
       rf = .fit_rf(d, rf_setting),
       maxnet = .fit_maxnet(d),
       gam = .fit_gam(d, max_k = gam_max_k, formula = gam_formula),
       mlp = .fit_mlp(d, widths = mlp_widths, device = mlp_device)
-    ))
+    )))
   })
   structure(list(fits = fits, predictors = names(x),
                  levels = lapply(x[vapply(x, is.factor, logical(1))], levels),
@@ -125,6 +135,19 @@ print.sdm_comparators <- function(x, ...) {
   invisible(x)
 }
 
+## Evaluate `expr` (a promise) under an elapsed-time limit. setTimeLimit() is checked at R-level interrupts, which
+## mgcv's and maxnet's iteration loops and the MLP's training loop all reach.
+.with_time_limit <- function(secs, what, expr) {
+  if (is.null(secs) || !is.finite(secs)) return(expr)
+  setTimeLimit(elapsed = secs, transient = TRUE)
+  on.exit(setTimeLimit(elapsed = Inf), add = TRUE)
+  tryCatch(expr, error = function(e) {
+    if (grepl("elapsed time limit", conditionMessage(e)))
+      stop(sprintf("%s fit stopped at the %g s time limit", what, secs), call. = FALSE)
+    stop(e)
+  })
+}
+
 .need <- function(pkg, what) {
   if (!requireNamespace(pkg, quietly = TRUE)) {
     stop(sprintf("The %s comparator needs the '%s' package: install.packages(\"%s\").", what, pkg, pkg),
@@ -159,10 +182,40 @@ print.sdm_comparators <- function(x, ...) {
 }
 
 ## ---- MaxNet: run_maxnet() -------------------------------------------------------------------
+## Predictors with a single value in the training rows carry no information and make MaxNet ("logical subscript
+## too long") and the automatic GAM formula ("fewer unique covariate combinations than ... degrees of freedom") fail.
+## v16 has three such columns for warm-site species (fcf, scd, swe: snow and frost). Russell 2026-11-17: drop them
+## for MaxNet and GAM. A fit without constant columns is unchanged.
+.drop_constant <- function(d, response = "occ") {
+  keep <- vapply(names(d), function(v) v == response || length(unique(d[[v]][!is.na(d[[v]])])) > 1L, logical(1))
+  d[, keep, drop = FALSE]
+}
+
 .fit_maxnet <- function(d) {
+  d <- .drop_constant(d)
   p <- as.numeric(d$occ == "yes")
   x <- d[, setdiff(names(d), "occ"), drop = FALSE]
-  maxnet::maxnet(p = p, data = x, f = maxnet::maxnet.formula(p, x, classes = "default"), regmult = 1)
+  ## The paper's MaxNet first (maxnet's default feature classes for the number of presences, regmult 1). When that
+  ## fails (glmnet "failed to complete regularization path; model may be infeasible", as for a few species), the
+  ## fallback of the nicheflow project (Russell 2026-11-17): the same classes without hinge features, then the default
+  ## classes with regmult 2, then 4. A fit that succeeds first time is unchanged; the step used is recorded as the
+  ## fit's attribute "maxnet_fallback" ("none", "no_hinge", "regmult_2", "regmult_4").
+  np <- sum(p)
+  cls <- if (np < 10) "l" else if (np < 15) "lq" else if (np < 80) "lqh" else "lqph"
+  steps <- list(none = list(cls, 1), no_hinge = list(gsub("h", "", cls), 1), regmult_2 = list(cls, 2),
+                regmult_4 = list(cls, 4))
+  if (!grepl("h", cls)) steps$no_hinge <- NULL
+  err <- NULL
+  for (nm in names(steps)) {
+    fit <- tryCatch(maxnet::maxnet(p = p, data = x, f = maxnet::maxnet.formula(p, x, classes = steps[[nm]][[1]]),
+                                   regmult = steps[[nm]][[2]]), error = function(e) { err <<- e; NULL })
+    if (!is.null(fit)) {
+      attr(fit, "maxnet_fallback") <- nm
+      if (nm != "none") message("MaxNet fallback used: ", nm, " (default fit failed: ", conditionMessage(err), ")")
+      return(fit)
+    }
+  }
+  stop(err)
 }
 
 ## ---- GAM: make_auto_gam_formula() + run_GAM() -------------------------------------------------
@@ -171,7 +224,9 @@ print.sdm_comparators <- function(x, ...) {
 #'
 #' A thin-plate smooth per numeric predictor and a parametric term per factor. The basis
 #' size is `min(max_k, max(3, n_unique - 1))`, with `max_k` 5 when there are more than 12
-#' predictors and 10 otherwise (`make_auto_gam_formula()` in the paper's code).
+#' predictors and 10 otherwise (`make_auto_gam_formula()` in the paper's code). A numeric
+#' predictor with fewer distinct values than that basis size (two values, say) gets a linear
+#' term instead, since mgcv cannot fit the smooth.
 #'
 #' @param data Training data frame including `occ`.
 #' @param max_k Upper bound on the basis size, or `NULL` for the rule above.
@@ -185,13 +240,18 @@ sdm_gam_formula <- function(data, max_k = NULL) {
   terms <- vapply(names(x), function(v) {
     col <- x[[v]]
     if (is.factor(col) || is.character(col)) return(v)
-    k <- min(max_k, max(3, length(unique(col)) - 1))
+    nu <- length(unique(col))
+    k <- min(max_k, max(3, nu - 1))
+    ## fewer distinct values than the basis needs: mgcv cannot fit the smooth, so a linear term (Russell
+    ## 2026-11-17). A fit with no such predictor is unchanged.
+    if (nu < k) return(v)
     sprintf("s(%s, k = %d)", v, k)
   }, character(1))
   stats::as.formula(paste("occ ~", paste(terms, collapse = " + ")), env = globalenv())
 }
 
 .fit_gam <- function(d, max_k = NULL, formula = NULL) {
+  if (is.null(formula)) d <- .drop_constant(d)   # a fixed formula names its own terms
   f <- if (is.null(formula)) sdm_gam_formula(d, max_k = max_k) else
     stats::as.formula(if (inherits(formula, "formula")) deparse1(formula) else formula, env = globalenv())
   dd <- d

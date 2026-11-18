@@ -65,7 +65,13 @@ finetuned <- if (isTRUE(cfg$run$finetuned)) list(
   tar_target(weights_files, models_for_dataset(manifest, "disdat")$weights, format = "file"),
   tar_target(finetuned_scores, {
     weights_files
-    finetuned_species_list(readRDS(chunk_list), "disdat", manifest, cfg$run$tabpfn_device, regimes = regimes,
+    ## only the species no finetune trained on (the corpus project's split, which exists once the finetunes do)
+    split <- read_csv_plain(out_path(cfg, "corpus", "species_split.csv"))
+    ## disdat is scored on all its set-aside species, validation and test (84; Russell, 2026-11-16)
+    sp <- scored_species(readRDS(chunk_list), "disdat", split,
+                         unlist(cfg$run$elith_scored_roles %||% c("validation", "test")))
+    if (!length(sp)) return(NULL)
+    finetuned_species_list(sp, "disdat", manifest, cfg$run$tabpfn_device, regimes = regimes,
                            site_dir = sites_dir(cfg, "elith"))
   }, pattern = map(chunk_list), deployment = "main"),
   tar_target(finetuned_file, write_csv_atomic(finetuned_scores, out_path(cfg, "elith", "finetuned_scores.csv")),

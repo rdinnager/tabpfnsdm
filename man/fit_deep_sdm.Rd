@@ -9,20 +9,16 @@ fit_deep_sdm(
   model = c("deepsdm", "masksdm"),
   seed = 32639L,
   run_dir = NULL,
-  device = "cpu",
+  device = "cuda",
   max_epochs = 250L,
   patience = 10L,
   min_delta = 0.01,
   batch_size = NULL,
-  lr = NULL,
-  weight_decay = NULL,
   warmup = NULL,
-  arch = list(),
+  arch = NULL,
   max_steps_per_epoch = 0L,
   max_attempts = 5L,
-  collapse_check = TRUE,
-  threads = NULL,
-  verbose = TRUE
+  threads = NULL
 )
 }
 \arguments{
@@ -32,45 +28,35 @@ fit_deep_sdm(
 
 \item{seed}{Seed.}
 
-\item{run_dir}{Directory for checkpoints, the history and the predictions. A fit with a
-finished run there (\code{done.rds}) is returned without training; an unfinished one is
-resumed. Default: a temporary directory.}
+\item{run_dir}{Directory for the export and the run. A finished run there is read back
+without training; an unfinished one resumes. Default: a temporary directory.}
 
-\item{device}{\code{"cpu"} or \code{"cuda"}.}
+\item{device}{\code{"cuda"} or \code{"cpu"}.}
 
-\item{max_epochs}{Maximum epochs.}
+\item{max_epochs, patience, min_delta}{Training length and early stopping.}
 
-\item{patience, min_delta}{Early stopping: stop after \code{patience} epochs with no gain over
-\code{min_delta} in the selection ROC-AUC.}
+\item{batch_size, warmup}{Overrides of the recipe (\code{NULL}: the paper's values).}
 
-\item{batch_size}{Cells per batch; default 512 (DeepSDM) or 256 (MaskSDM). The last partial
-batch of an epoch is dropped.}
-
-\item{lr, weight_decay, warmup}{Optimiser settings; defaults as above.}
-
-\item{arch}{Architecture overrides passed to the network constructor (for tests: e.g.
+\item{arch}{Network size overrides as a named list (tests only; e.g.
 \code{list(width = 32, n_blocks = 2)} or \code{list(d = 16, n_blocks = 1, h = 2)}).}
 
 \item{max_steps_per_epoch}{Cap on steps per epoch (0 = none; smoke tests only).}
 
 \item{max_attempts}{Collapse restarts allowed.}
 
-\item{collapse_check}{Detect collapse (see above).}
-
-\item{threads}{CPU threads for torch (\code{NULL} leaves torch's default).}
-
-\item{verbose}{Print one line per epoch.}
+\item{threads}{CPU threads for PyTorch (\code{NULL} leaves its default).}
 }
 \value{
 An object of class \code{deep_sdm_fit}: \code{preds} (probabilities for every row of
 \code{data$test_lab}, from the best epoch), \code{history} (one row per epoch), \code{best_epoch},
-\code{best_sel_auroc}, \code{attempt}, \code{mu}, \code{sd}, \code{model}, \code{seed}, \code{arch}, \code{n_params}, \code{run_dir}.
+\code{best_sel_auroc}, \code{attempt}, \code{model}, \code{seed}, \code{regime}, \code{run_dir}.
 }
 \description{
 The paper's two deep-learning comparators (M3), each one network trained jointly on every
-species of every corpus, with one output logit per species. A port to R \code{torch} of the
-revision's \code{python/m3_deep_sdm.py} (REANALYSIS_LOG §CX), with the same architecture, loss,
-background handling, model selection, early stopping and seeds.
+species of every corpus, with one output logit per species. The training is the revision's
+Python trainer (the package's Python module \code{tabpfnsdm.deep_sdm}), called through
+reticulate; this function writes the training table for it (\code{\link[=write_deep_export]{write_deep_export()}}), runs
+it, and reads the predictions back.
 }
 \details{
 \strong{Models.}
@@ -86,49 +72,23 @@ p ~ U(0, 1) and keeps each predictor with probability p (MaskSDM's schedule). Ad
 }
 
 \strong{Loss} (both): masked multi-label binary cross-entropy. A (species, cell) pair contributes
-only if it is one of that species' training rows (its presences and its target-group
-background, i.e. its accessible area; under block CV only its fold's training rows).
-Presences are weighted n_neg / n_pos of their species, background 1; the batch loss is the
-mean over the batch's labelled pairs. Batches are drawn uniformly over all labelled cells of
-all corpora, so batch-norm statistics are not corpus-specific.
+only if it is one of that species' training rows (its presences and target-group
+background; under block CV only its fold's training rows). Presences are weighted
+n_neg / n_pos of their species, background 1. One global mean and standard deviation per
+predictor over all training cells.
 
-\strong{Standardisation:} one mean and (population) standard deviation per predictor over all
-training cells, missing values ignored.
+\strong{Model selection:} after every epoch, the macro ROC-AUC over the test pairs of the
+\emph{non-validation} species; a plateau schedule (halve after 5 flat epochs) runs on it, and
+training stops after \code{patience} epochs without a gain over \code{min_delta} (SAGE's rule); the
+best epoch's weights are kept. A fit that collapses in its first epoch (embedding constant
+across a batch, or selection ROC-AUC below 0.55) restarts with a new torch seed
+(\code{seed + 100000 * attempt}), up to \code{max_attempts} times; the attempt is recorded.
 
-\strong{Model selection and early stopping:} after every epoch, the macro ROC-AUC over the test
-pairs of the \emph{non-validation} species with both classes (validation species never inform
-training or selection). A learning-rate plateau schedule (halve after 5 epochs without
-gain) runs on it, and training stops after \code{patience} epochs without a gain of more than
-\code{min_delta} (SAGE's rule); the best epoch's weights are kept.
-
-\strong{Collapse.} Three of six MaskSDM fits in the revision collapsed in their first epoch to an
-input-independent embedding (selection ROC-AUC exactly 0.5). A fit is declared collapsed if
-the embedding's largest standard deviation across a batch falls below 1e-5 (checked every
-500 steps of the first epoch) or the first epoch's selection ROC-AUC is below 0.55. It is
-then restarted with the next attempt, which changes only the torch seed (\code{seed + 100000 * attempt}); data, splits and recipe are unchanged, and the attempt is recorded.
-
-\strong{Seeds and resuming.} Weights are initialised under \code{seed + 100000 * attempt}. The cell
-order and MaskSDM's masking draws of epoch \code{e} come from R's generator seeded
-\code{seed * 1000 + e} (the caller's random stream is left untouched), and torch's dropout stream
-is reseeded at the start of every epoch, so a run resumed from \code{run_dir} continues
-exactly as an uninterrupted one would. (The Python trainer kept one stream across epochs;
-bit-identical draws across the two languages are not possible in any case.)
-
-Run it in a process without Python's PyTorch loaded: R \code{torch} and PyTorch cannot share one
-process. On the full 15 corpora this is a GPU job (about 50 min per DeepSDM fit and 2 h per
-MaskSDM fit on an RTX 4000 Ada in the revision).
-}
-\examples{
-\donttest{
-if (requireNamespace("torch", quietly = TRUE) && torch::torch_is_installed()) {
-  sim <- simulate_sdm_corpus(n_species = 4)
-  d <- deep_sdm_data(list(toy = sim$species), validation = "toy/sp4")
-  fit <- fit_deep_sdm(d, "deepsdm", max_epochs = 3, batch_size = 64,
-                      arch = list(width = 32, n_blocks = 2))
-  head(score_deep_sdm(d, fit))
-}
-}
+Runs in Python's PyTorch; do not call it in a process where R's \code{torch} package (used by
+the MLP comparator) is loaded. On the full 15 corpora it is a GPU job (about 1 h per
+DeepSDM and 2 h per MaskSDM fit on an RTX 4000 Ada). Fits are checkpointed every epoch and
+resume.
 }
 \seealso{
-\code{\link[=deep_sdm_data]{deep_sdm_data()}}, \code{\link[=score_deep_sdm]{score_deep_sdm()}}, \code{\link[=predict_deep_sdm]{predict_deep_sdm()}}
+\code{\link[=deep_sdm_data]{deep_sdm_data()}}, \code{\link[=score_deep_sdm]{score_deep_sdm()}}
 }

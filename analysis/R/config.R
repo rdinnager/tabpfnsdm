@@ -18,7 +18,8 @@ analysis_config <- function(file = Sys.getenv("TABPFNSDM_CONFIG", "config.yaml")
     if (nzchar(v)) cfg$modes[[p]] <- v
   }
   sim_env <- c(chelsa_dir = "TABPFNSDM_CHELSA_DIR", chelsa_dem = "TABPFNSDM_CHELSA_DEM",
-               worldclim_5m = "TABPFNSDM_WORLDCLIM_5M", effort_points = "TABPFNSDM_EFFORT_POINTS")
+               worldclim_5m = "TABPFNSDM_WORLDCLIM_5M", effort_points = "TABPFNSDM_EFFORT_POINTS",
+               land_mask = "TABPFNSDM_LAND_MASK")
   for (k in names(sim_env)) {
     v <- Sys.getenv(sim_env[[k]])
     if (nzchar(v)) cfg$simulation[[k]] <- v

@@ -316,6 +316,10 @@ def sage_bench_draw(loc, tgb, sub, cap, seed, species_id, replay, ten_k):
   .pkgenv$sage_py
 }
 
+## A numeric vector as a 1-d numpy array. A bare vector will not do: reticulate turns a length-1 vector into a Python
+## scalar, which the draw cannot iterate (SAGE species 516 has one presence; job 2325340 died on it).
+.py_vec <- function(x) reticulate::r_to_py(array(as.numeric(x)))
+
 #' Draw the training rows of SAGE benchmark species
 #'
 #' For each species, the training cells SAGE's single-species pipeline gives it (`get_data()` in
@@ -354,8 +358,7 @@ sage_benchmark_draws <- function(setup, species_ids, cap = 10000L, seed = 0L, dr
       ## presence counts after the subsample of the species before this one in its job; only capped ones draw
       replay <- vapply(before, function(s) length(.sage_bench_presences(setup, s)), numeric(1))
       replay <- replay[replay > cap]
-      r <- reticulate::py_to_r(.sage_py()(reticulate::r_to_py(as.numeric(loc)), reticulate::r_to_py(as.numeric(tgb)),
-                                          reticulate::r_to_py(as.numeric(setup$subsample)), as.integer(cap),
+      r <- reticulate::py_to_r(.sage_py()(.py_vec(loc), .py_vec(tgb), .py_vec(setup$subsample), as.integer(cap),
                                           as.integer(seed), as.integer(sid), reticulate::r_to_py(as.list(replay)), ten_k))
       list(species_id = sid, pres = as.numeric(unlist(r$pres)), bg = as.numeric(unlist(r$bg)),
            perm = as.integer(unlist(r$perm)) + 1L)

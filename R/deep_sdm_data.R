@@ -18,15 +18,24 @@
 #' Every corpus must carry the same predictors; that shared feature set is the deep SDMs'
 #' structural limit (TabPFN needs none).
 #'
+#' The table is built one corpus at a time. With `read`, each corpus is read only when its turn
+#' comes and released once its cells are de-duplicated, so memory peaks near the finished table
+#' plus the largest corpus rather than every corpus at once (the full benchmark runs to tens of
+#' GB in R).
+#'
 #' @param corpora A list of corpora, each a named list of species as from [read_benchmark()]
-#'   (`train`, `test`, `train_xy`, `test_xy`, `source`). Names of the outer list, or each
-#'   species' `source`, give the corpus names.
+#'   (`train`, `test`, `train_xy`, `test_xy`, `source`); names of the outer list, or each
+#'   species' `source`, give the corpus names. With `read`: a character vector of corpus names.
 #' @param regime `"survey"` or `"block"`.
 #' @param validation Validation species, never used for training-time model selection: a data
 #'   frame with columns `corpus` and `species`, or a character vector of `"corpus/species"`.
+#'   Every one must be a species of the corpora given (an error otherwise).
 #'   `NULL` means none.
 #' @param predictors Predictor columns; default the columns of the first species' training table
 #'   other than `occ`.
+#' @param read Optional function of one corpus name returning that corpus (a named list of
+#'   species), e.g. `function(k) read_benchmark(dir, k)`. The result is the same as passing the
+#'   corpora themselves, in the order of `corpora`.
 #' @return An object of class `deep_sdm_data`: `x_train` (matrix, cells x predictors), `x_test`
 #'   (sites x predictors), `train_lab` and `test_lab` (integer matrices with columns `species`,
 #'   `cell` or `site`, and `y`, 1-based), `species` (one row per species: `corpus`, `species`,
@@ -38,26 +47,38 @@
 #' sim <- simulate_sdm_corpus(n_species = 2)
 #' d <- deep_sdm_data(list(toy = sim$species))
 #' d
-deep_sdm_data <- function(corpora, regime = c("survey", "block"), validation = NULL, predictors = NULL) {
+#' ## one corpus at a time
+#' d2 <- deep_sdm_data("toy", read = function(k) sim$species)
+#' identical(d, d2)
+deep_sdm_data <- function(corpora, regime = c("survey", "block"), validation = NULL, predictors = NULL,
+                          read = NULL) {
   regime <- match.arg(regime)
   if (!length(corpora)) stop("No corpora given.", call. = FALSE)
-  cn <- names(corpora)
-  if (is.null(cn) || any(!nzchar(cn)))
-    cn <- vapply(corpora, \(cc) cc[[1]]$source %||% NA_character_, "")
+  if (is.null(read)) {
+    cn <- names(corpora)
+    if (is.null(cn) || any(!nzchar(cn)))
+      cn <- vapply(corpora, \(cc) cc[[1]]$source %||% NA_character_, "")
+    get <- function(k) corpora[[k]]
+  } else {
+    if (!is.character(corpora)) stop("With `read`, `corpora` is a character vector of corpus names.", call. = FALSE)
+    cn <- corpora
+    get <- function(k) read(cn[k])
+  }
   if (anyNA(cn) || anyDuplicated(cn)) stop("Corpora need unique names (or `source` fields).", call. = FALSE)
-  first <- corpora[[1]][[1]]
-  predictors <- predictors %||% setdiff(names(first$train), .id_cols)
   val <- .deep_val_keys(validation)
 
-  parts <- vector("list", length(corpora))
+  parts <- vector("list", length(cn))
+  xtr <- vector("list", length(cn)); xte <- vector("list", length(cn))
   sp_off <- 0L; cell_off <- 0L; site_off <- 0L
-  for (k in seq_along(corpora)) {
-    cc <- corpora[[k]]
+  for (k in seq_along(cn)) {
+    cc <- get(k)
+    if (is.null(predictors)) predictors <- setdiff(names(cc[[1]]$train), .id_cols)
     SP <- names(cc)
     if (is.null(SP) || anyDuplicated(SP)) stop("Species of corpus ", cn[k], " need unique names.", call. = FALSE)
     trl <- vector("list", length(SP)); tel <- vector("list", length(SP)); meta <- vector("list", length(SP))
     for (i in seq_along(SP)) {
       s <- cc[[SP[i]]]
+      if (!is.null(read)) cc[SP[i]] <- list(NULL)       # the corpus is ours: release each species once taken
       tr <- as.data.frame(s$train); te <- as.data.frame(s$test)
       for (part in list(tr, te)) {
         miss <- setdiff(predictors, names(part))
@@ -71,28 +92,51 @@ deep_sdm_data <- function(corpora, regime = c("survey", "block"), validation = N
         if (!is.null(f)) { ri <- f$train; ti <- f$test } else ti <- integer(0)
       }
       ytr <- .as_occ01(tr$occ[ri]); yte <- .as_occ01(te$occ[ti])
-      trl[[i]] <- list(x = tr[ri, predictors, drop = FALSE], y = ytr)
-      tel[[i]] <- list(x = te[ti, predictors, drop = FALSE], y = yte)
+      trl[[i]] <- list(x = .deep_cols(tr, ri, predictors), y = ytr)
+      tel[[i]] <- list(x = .deep_cols(te, ti, predictors), y = yte)
       meta[[i]] <- data.frame(corpus = cn[k], species = SP[i], is_val = paste0(cn[k], "/", SP[i]) %in% val,
                               n_pos = sum(ytr == 1L), n_neg = sum(ytr == 0L), n_test = length(ti),
                               n_test_pos = sum(yte == 1L))
+      rm(s, tr, te)
     }
-    tr_cells <- .deep_dedupe(lapply(trl, `[[`, "x"), predictors)
-    te_cells <- .deep_dedupe(lapply(tel, `[[`, "x"), predictors)
-    nsp <- rep(seq_along(SP), vapply(trl, \(z) length(z$y), 1L))
-    nte <- rep(seq_along(SP), vapply(tel, \(z) length(z$y), 1L))
+    rm(cc)
+    ntr <- vapply(trl, \(z) length(z$y), 1L); nte <- vapply(tel, \(z) length(z$y), 1L)
+    y_tr <- unlist(lapply(trl, `[[`, "y"), use.names = FALSE)
+    y_te <- unlist(lapply(tel, `[[`, "y"), use.names = FALSE)
+    tr_cells <- .deep_dedupe(.deep_stack(trl, predictors), predictors); rm(trl)
+    te_cells <- .deep_dedupe(.deep_stack(tel, predictors), predictors); rm(tel)
+    xtr[[k]] <- tr_cells$x; xte[[k]] <- te_cells$x
     parts[[k]] <- list(
-      x_train = tr_cells$x, x_test = te_cells$x,
-      train_lab = cbind(species = nsp + sp_off, cell = tr_cells$id + cell_off,
-                        y = unlist(lapply(trl, `[[`, "y"), use.names = FALSE)),
-      test_lab = cbind(species = nte + sp_off, site = te_cells$id + site_off,
-                       y = unlist(lapply(tel, `[[`, "y"), use.names = FALSE)),
+      train_lab = cbind(species = rep(seq_along(SP), ntr) + sp_off, cell = tr_cells$id + cell_off, y = y_tr),
+      test_lab = cbind(species = rep(seq_along(SP), nte) + sp_off, site = te_cells$id + site_off, y = y_te),
       species = do.call(rbind, meta),
       corpus = data.frame(corpus = cn[k], sp_off = sp_off, n_species = length(SP), cell_off = cell_off,
                           n_cells = nrow(tr_cells$x), site_off = site_off, n_sites = nrow(te_cells$x)))
     sp_off <- sp_off + length(SP); cell_off <- cell_off + nrow(tr_cells$x); site_off <- site_off + nrow(te_cells$x)
+    rm(tr_cells, te_cells); gc()
   }
-  .deep_assemble(parts, predictors, regime)
+  ## the cell matrices go into one preallocated matrix, each released as it is copied (rbind would hold both; done
+  ## here, not in a helper, so the per-corpus matrices are really released)
+  x_train <- matrix(0, sum(vapply(xtr, nrow, 1L)), length(predictors), dimnames = list(NULL, predictors))
+  off <- 0L
+  for (k in seq_along(xtr)) {
+    m <- nrow(xtr[[k]]); if (m) x_train[off + seq_len(m), ] <- xtr[[k]]
+    off <- off + m; xtr[k] <- list(NULL)
+  }
+  x_test <- matrix(0, sum(vapply(xte, nrow, 1L)), length(predictors), dimnames = list(NULL, predictors))
+  off <- 0L
+  for (k in seq_along(xte)) {
+    m <- nrow(xte[[k]]); if (m) x_test[off + seq_len(m), ] <- xte[[k]]
+    off <- off + m; xte[k] <- list(NULL)
+  }
+  ## a validation species that matches nothing would silently join epoch selection: refuse
+  keys <- unlist(lapply(parts, \(p) paste0(p$species$corpus, "/", p$species$species)), use.names = FALSE)
+  miss <- setdiff(val, keys)
+  if (length(miss))
+    stop(sprintf("%d of %d validation species are not in the corpora (e.g. %s); species seen look like %s",
+                 length(miss), length(val), paste(utils::head(miss, 3), collapse = ", "),
+                 paste(utils::head(keys, 2), collapse = ", ")), call. = FALSE)
+  .deep_assemble(parts, predictors, regime, x_train, x_test)
 }
 
 .deep_val_keys <- function(validation) {
@@ -101,29 +145,42 @@ deep_sdm_data <- function(corpora, regime = c("survey", "block"), validation = N
   as.character(validation)
 }
 
-## Unique predictor vectors of a list of row sets, numbered by first appearance (NA is its own value), as
-## data.table's .GRP in the revision's export. Returns the unique matrix and each row's 1-based cell id.
-.deep_dedupe <- function(xs, predictors) {
-  X <- do.call(rbind, xs)
-  X <- vapply(X[predictors], as.double, numeric(nrow(X)))
-  if (!is.matrix(X)) X <- matrix(X, ncol = length(predictors))
-  colnames(X) <- predictors
-  if (!nrow(X)) return(list(x = X, id = integer(0)))
-  ## grouped on the double values, as the export did (it wrote float32 afterwards)
-  key <- if (requireNamespace("data.table", quietly = TRUE)) {
-    r <- data.table::frankv(data.table::as.data.table(X), cols = predictors, ties.method = "dense", na.last = TRUE)
-    match(r, unique(r))
-  } else {
-    k <- do.call(paste, c(lapply(as.data.frame(X), \(v) sprintf("%.17g", v)), sep = "\r"))
-    match(k, unique(k))
-  }
-  first <- !duplicated(key)
-  list(x = X[first, , drop = FALSE][order(key[first]), , drop = FALSE], id = as.integer(key))
+## The predictor columns of rows `i` of a table, as a list of double vectors.
+.deep_cols <- function(df, i, predictors) lapply(predictors, \(p) as.double(df[[p]][i]))
+
+## Stack the per-species column lists of a corpus into one list of columns.
+.deep_stack <- function(sets, predictors) {
+  out <- vector("list", length(predictors))
+  for (j in seq_along(predictors))
+    out[[j]] <- unlist(lapply(sets, \(z) z$x[[j]]), use.names = FALSE) %||% double(0)
+  names(out) <- predictors
+  out
 }
 
-.deep_assemble <- function(parts, predictors, regime) {
-  x_train <- do.call(rbind, lapply(parts, `[[`, "x_train"))
-  x_test <- do.call(rbind, lapply(parts, `[[`, "x_test"))
+## Unique predictor vectors of a corpus's rows (a list of columns), numbered by first appearance (NA is its own
+## value), as data.table's .GRP in the revision's export. Returns the unique matrix and each row's 1-based cell id.
+.deep_dedupe <- function(cols, predictors) {
+  n <- length(cols[[1]])
+  if (!n) return(list(x = matrix(double(0), 0, length(predictors), dimnames = list(NULL, predictors)),
+                      id = integer(0)))
+  ## grouped on the double values, as the export did (it wrote float32 afterwards)
+  key <- if (requireNamespace("data.table", quietly = TRUE)) {
+    r <- data.table::frankv(data.table::setDT(cols), cols = predictors, ties.method = "dense", na.last = TRUE)
+    match(r, unique(r))
+  } else {
+    k <- do.call(paste, c(lapply(cols, \(v) sprintf("%.17g", v)), sep = "\r"))
+    match(k, unique(k))
+  }
+  first <- which(!duplicated(key))
+  first <- first[order(key[first])]
+  X <- matrix(0, length(first), length(predictors), dimnames = list(NULL, predictors))
+  for (j in seq_along(predictors)) X[, j] <- cols[[j]][first]
+  list(x = X, id = as.integer(key))
+}
+
+.deep_assemble <- function(parts, predictors, regime, x_train = NULL, x_test = NULL) {
+  x_train <- x_train %||% do.call(rbind, lapply(parts, `[[`, "x_train"))
+  x_test <- x_test %||% do.call(rbind, lapply(parts, `[[`, "x_test"))
   colnames(x_train) <- colnames(x_test) <- predictors
   structure(list(
     x_train = x_train, x_test = x_test,

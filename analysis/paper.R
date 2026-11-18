@@ -25,7 +25,9 @@ inputs <- list(
   tar_target(scores_all, read_paper_scores(score_index$file)),
   tar_target(split_index, file_index(Filter(file.exists, out_path(cfg, "corpus", "species_split.csv"))), cue = tar_cue("always")),
   tar_target(scores_split, restrict_to_validation(scores_all, split_index$file,
-                                                         roles = unlist(cfg$corpus$scored_roles %||% "validation"))),
+                                                         roles = unlist(cfg$corpus$scored_roles %||% "validation"),
+                                                         roles_by_corpus = list(disdat = unlist(
+                                                           cfg$run$elith_scored_roles %||% c("validation", "test"))))),
   tar_target(chunk_index, file_index(paper_chunk_files(cfg)), cue = tar_cue("always")),
   tar_target(measures, species_measures_from_chunks(chunk_index$file)),
   tar_target(effort, site_effort_from_chunks(chunk_index$file)),

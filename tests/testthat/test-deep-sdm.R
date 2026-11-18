@@ -1,15 +1,8 @@
-## The multi-species deep SDMs (DeepSDM, MaskSDM): data table, networks, loss, training loop, resume, collapse
-## restart. Tiny networks on a simulated corpus, CPU, a few epochs. The checks against the revision's Python
-## trainer are in notes/2026-11-13_deep_sdm_r_port_report.md (they need the private data).
-
-skip_if_no_torch <- function() {
-  skip_if_not_installed("torch")
-  skip_if_not(torch::torch_is_installed(), "libtorch not installed")
-}
+## The multi-species deep SDMs (DeepSDM, MaskSDM): the joint training table, its export for the Python trainer,
+## scoring, the corpus project's targets, and (when TABPFNSDM_TEST_PYTHON names a Python with torch) a real fit of
+## tiny networks on CPU through reticulate. The trainer's own tests are python/tests/test_deep_sdm.py.
 
 sim <- simulate_sdm_corpus(n_species = 5, n_presence = 60, n_background = 300, n_sites = 150)
-tiny_deep <- list(width = 16L, n_blocks = 1L)
-tiny_mask <- list(d = 8L, n_blocks = 1L, h = 2L)
 
 test_that("deep_sdm_data builds the multi-species table from corpora", {
   d <- deep_sdm_data(list(toyA = sim$species), validation = "toyA/sp5")
@@ -30,6 +23,17 @@ test_that("deep_sdm_data builds the multi-species table from corpora", {
   expect_equal(d2$corpus$sp_off, c(0, 2))
   expect_equal(range(d2$train_lab[, "species"]), c(1, 5))
   expect_error(deep_sdm_data(list(a = sim$species), predictors = c("bio1", "nope")), "lacks predictors")
+  ## one corpus at a time through a reader: the same object, in the order of the names given
+  cs <- list(a = sim$species[1:2], b = sim$species[3:5])
+  read <- function(k) cs[[k]]
+  expect_identical(deep_sdm_data(c("a", "b"), read = read), d2)
+  expect_identical(deep_sdm_data(c("a", "b"), "block", validation = "b/sp4", read = read),
+                   deep_sdm_data(cs, "block", validation = "b/sp4"))
+  expect_equal(deep_sdm_data(c("b", "a"), read = read)$corpus$corpus, c("b", "a"))
+  expect_error(deep_sdm_data(cs, read = read), "character vector")
+  ## a validation species that matches no species is an error, not a silent selection species
+  expect_error(deep_sdm_data(list(toyA = sim$species), validation = c("toyA/sp5", "toyA/nope")),
+               "1 of 2 validation species")
 })
 
 test_that("the block regime trains and tests on each species' chosen fold", {
@@ -42,130 +46,70 @@ test_that("the block regime trains and tests on each species' chosen fold", {
   expect_equal(d$regime, "block")
 })
 
-test_that("read_deep_export reads the revision's binary layout", {
-  d <- deep_sdm_data(list(toyA = sim$species[1:3]), validation = "toyA/sp3")
+test_that("write_deep_export writes the trainer's layout and read_deep_export reads it back", {
+  d <- deep_sdm_data(list(a = sim$species[1:2], b = sim$species[3:5]), validation = c("a/sp2", "b/sp5"))
   root <- withr::local_tempdir()
-  dir <- file.path(root, "asis", "toyA"); dir.create(dir, recursive = TRUE)
-  wb <- function(v, f, size = 4, int = FALSE) {
-    con <- file(file.path(dir, f), "wb"); on.exit(close(con))
-    if (int) writeBin(as.integer(v), con, size = 4) else writeBin(as.double(v), con, size = 4)
-  }
-  wb(t(d$x_train), "X_train.f32"); wb(t(d$x_test), "X_test.f32")
-  wb(t(cbind(d$train_lab[, 1:2] - 1L, d$train_lab[, 3])), "train_lab.i32", int = TRUE)
-  wb(t(cbind(d$test_lab[, 1:2] - 1L, d$test_lab[, 3])), "test_lab.i32", int = TRUE)
-  writeLines(d$predictors, file.path(dir, "feats.txt"))
-  utils::write.csv(data.frame(idx = 0:2, d$species[c("species", "is_val", "n_pos", "n_neg", "n_test", "n_test_pos")]),
-                   file.path(dir, "species.csv"), row.names = FALSE)
+  write_deep_export(d, root)
+  expect_setequal(list.files(file.path(root, "asis")), c("a", "b"))
+  expect_setequal(list.files(file.path(root, "asis", "a")),
+                  c("X_train.f32", "X_test.f32", "train_lab.i32", "test_lab.i32", "species.csv", "feats.txt", "dims.txt"))
   e <- read_deep_export(root, "asis")
   expect_equal(e$regime, "survey")
   expect_equal(unname(e$train_lab), unname(d$train_lab))
   expect_equal(unname(e$test_lab), unname(d$test_lab))
   expect_equal(e$x_train, d$x_train, tolerance = 1e-6, ignore_attr = TRUE)   # float32 on disk
   expect_equal(e$species$is_val, d$species$is_val)
+  expect_equal(e$corpus$cell_off, d$corpus$cell_off)
+  expect_error(write_deep_export(d, root), "refusing to overwrite")
 })
 
-test_that("only labelled (cell, species) pairs receive gradient", {
-  skip_if_no_torch()
-  net <- tabpfnsdm:::.deep_build_net("deepsdm", 3L, 5L, tiny_deep)
-  h <- torch::torch_randn(4, 16, requires_grad = TRUE)
-  rows <- torch::torch_tensor(c(1L, 3L), dtype = torch::torch_long())
-  sp <- torch::torch_tensor(c(2L, 4L), dtype = torch::torch_long())
-  lg <- tabpfnsdm:::.deep_pair_logits(net, h, rows, sp)
-  y <- torch::torch_tensor(c(1, 0)); w <- torch::torch_tensor(c(3, 1))
-  (w * torch::nnf_binary_cross_entropy_with_logits(lg, y, reduction = "none"))$mean()$backward()
-  g <- as.matrix(net$head$weight$grad)
-  expect_true(all(g[c(1, 3, 5), ] == 0))                 # species without a labelled pair: no gradient
-  expect_true(any(g[2, ] != 0) && any(g[4, ] != 0))
-  expect_true(all(as.matrix(h$grad)[c(2, 4), ] == 0))    # rows without a labelled pair: no gradient
-})
-
-test_that("the networks have the paper's shapes, and MaskSDM's mask token stands in for hidden predictors", {
-  skip_if_no_torch()
-  torch::torch_manual_seed(1)
-  ds <- tabpfnsdm:::.deep_build_net("deepsdm", 23L, 10L)
-  n_ds <- sum(vapply(ds$parameters, \(p) p$numel(), 1))
-  expect_equal(n_ds, 23 * 1024 + 1024 + 8 * (1024 * 2 + 1024 * 2048 + 2048 + 2048 * 1024 + 1024) + 2048 + 1024 * 10 + 10)
-  ms <- tabpfnsdm:::.deep_build_net("masksdm", 5L, 3L, tiny_mask)
-  ms$eval()
-  x <- torch::torch_randn(4, 5)
-  keep <- torch::torch_tensor(matrix(c(TRUE, FALSE, TRUE, TRUE, FALSE), 4, 5, byrow = TRUE))
-  x2 <- x$clone(); x2[, 2] <- 99; x2[, 5] <- -7
-  h1 <- ms$embed(x, keep); h2 <- ms$embed(x2, keep)
-  expect_equal(as.matrix(h1), as.matrix(h2), tolerance = 1e-6)       # hidden values do not matter
-  x3 <- x$clone(); x3[, 2] <- NaN; x3[, 5] <- NaN
-  expect_equal(as.matrix(ms$embed(x3)), as.matrix(h1), tolerance = 1e-6)   # NaN = hidden
-  expect_equal(dim(as.matrix(ms(x))), c(4, 3))
-})
-
-test_that("the plateau schedule follows PyTorch's ReduceLROnPlateau(mode = 'max', patience = 5)", {
-  lr <- 1
-  pl <- list(best = -Inf, bad = 0L)
-  for (m in c(0.5, 0.6, rep(0.6, 6))) pl <- tabpfnsdm:::.deep_plateau_step(pl, m, \() lr, \(v) lr <<- v)
-  expect_equal(lr, 0.5)                                  # 6th epoch without gain halves the rate
-  expect_equal(pl$bad, 0L)
-})
-
-test_that("the selection metric is the macro ROC-AUC of score_sdm()", {
-  sp <- rep(1:3, each = 20); y <- rep(c(0, 1), 30); p <- stats::runif(60)
-  a <- tabpfnsdm:::.deep_macro_auc(sp, y, p)
-  ref <- vapply(1:3, \(k) score_sdm(y[sp == k], p[sp == k])$.estimate[1], 1)
-  expect_equal(a$auc, mean(ref))
-  expect_equal(a$n, 3)
-})
-
-test_that("DeepSDM and MaskSDM train, predict and score on CPU", {
-  skip_if_no_torch()
+test_that("score_deep_sdm scores each species' test pairs", {
   d <- deep_sdm_data(list(toyA = sim$species), validation = "toyA/sp5")
-  for (m in c("deepsdm", "masksdm")) {
-    fit <- fit_deep_sdm(d, m, max_epochs = 3, batch_size = 64, warmup = 5,
-                        arch = if (m == "deepsdm") tiny_deep else tiny_mask,
-                        collapse_check = FALSE, threads = 2, verbose = FALSE)
-    expect_s3_class(fit, "deep_sdm_fit")
-    expect_length(fit$preds, nrow(d$test_lab))
-    expect_true(all(fit$preds > 0 & fit$preds < 1))
-    expect_equal(nrow(fit$history), 3)
-    expect_true(all(is.finite(fit$history$train_loss)))
-    expect_equal(fit$history$n_sel, rep(4L, 3))          # the validation species never selects
-    expect_equal(predict_deep_sdm(fit, d), fit$preds, tolerance = 1e-6)
-    s <- score_deep_sdm(d, fit)
-    expect_setequal(unique(s$metric), c("roc_auc", "pr_auc", "calibration_slope"))
-    expect_equal(nrow(s), 5 * 3)
-    expect_equal(unique(s$model), m)
+  p <- stats::plogis(d$x_test[d$test_lab[, "site"], "bio1"] - 10)
+  s <- score_deep_sdm(d, p, model = "toy")
+  expect_equal(nrow(s), 5 * 3)
+  expect_setequal(unique(s$metric), c("roc_auc", "pr_auc", "calibration_slope"))
+  i <- d$test_lab[, "species"] == 3
+  expect_equal(s$value[s$species == "sp3" & s$metric == "roc_auc"], score_sdm(d$test_lab[i, "y"], p[i])$.estimate[1])
+  expect_error(score_deep_sdm(d, p[-1]), "do not match")
+})
+
+test_that("DeepSDM and MaskSDM train through the Python trainer, predict, score and resume", {
+  skip_on_cran()
+  skip_if_not_installed("callr")
+  skip_if_not_installed("pkgload")
+  py <- Sys.getenv("TABPFNSDM_TEST_PYTHON")
+  skip_if(!nzchar(py) || !file.exists(py), "TABPFNSDM_TEST_PYTHON not set")
+  root <- normalizePath(test_path("..", ".."), winslash = "/", mustWork = FALSE)
+  skip_if(!file.exists(file.path(root, "python", "tabpfnsdm", "deep_sdm.py")), "source tree not available")
+  res <- callr::r(function(root, py) {
+    Sys.setenv(RETICULATE_PYTHON = py, CUDA_VISIBLE_DEVICES = "")
+    pkgload::load_all(root, quiet = TRUE, export_all = FALSE)
+    sim <- simulate_sdm_corpus(n_species = 5, n_presence = 60, n_background = 300, n_sites = 150)
+    d <- deep_sdm_data(list(a = sim$species[1:2], b = sim$species[3:5]), validation = "b/sp5")
+    out <- list()
+    for (m in c("deepsdm", "masksdm")) {
+      rd <- tempfile(m)
+      arch <- if (m == "deepsdm") list(width = 16L, n_blocks = 1L) else list(d = 8L, n_blocks = 1L, h = 2L)
+      fit <- fit_deep_sdm(d, m, run_dir = rd, device = "cpu", max_epochs = 3L, batch_size = 64L, warmup = 5L,
+                          arch = arch, threads = 2L)
+      again <- fit_deep_sdm(d, m, run_dir = rd, device = "cpu", max_epochs = 3L, batch_size = 64L, warmup = 5L,
+                            arch = arch, threads = 2L)                       # finished: read back, not retrained
+      out[[m]] <- list(fit = fit, same = identical(again$preds, fit$preds), scores = score_deep_sdm(d, fit),
+                       n_test = nrow(d$test_lab))
+    }
+    out
+  }, args = list(root = root, py = py))
+  for (m in names(res)) {
+    r <- res[[m]]
+    expect_s3_class(r$fit, "deep_sdm_fit")
+    expect_length(r$fit$preds, r$n_test)
+    expect_true(all(r$fit$preds > 0 & r$fit$preds < 1))
+    expect_gte(nrow(r$fit$history), 1)
+    expect_true(all(r$fit$history$n_sel == 4L))          # the validation species never selects
+    expect_true(r$same)
+    expect_equal(nrow(r$scores), 5 * 3)
   }
-})
-
-test_that("a run resumed from its checkpoint ends exactly where an uninterrupted one does", {
-  skip_if_no_torch()
-  d <- deep_sdm_data(list(toyA = sim$species), validation = "toyA/sp5")
-  args <- list(data = d, model = "masksdm", batch_size = 64, warmup = 5, arch = tiny_mask, collapse_check = FALSE,
-               patience = 100, threads = 2, verbose = FALSE)
-  a <- do.call(fit_deep_sdm, c(args, list(max_epochs = 3, run_dir = withr::local_tempdir())))
-  rd <- withr::local_tempdir()
-  do.call(fit_deep_sdm, c(args, list(max_epochs = 2, run_dir = rd)))
-  unlink(file.path(rd, "done.rds"))                     # as if stopped after epoch 2 of 3
-  b <- do.call(fit_deep_sdm, c(args, list(max_epochs = 3, run_dir = rd)))
-  expect_equal(b$history$train_loss, a$history$train_loss)
-  expect_equal(b$preds, a$preds)
-  ## a finished run is returned as it is
-  expect_identical(do.call(fit_deep_sdm, c(args, list(max_epochs = 3, run_dir = rd)))$preds, b$preds)
-})
-
-test_that("a collapsed fit restarts with a new torch seed and records the attempt", {
-  skip_if_no_torch()
-  d <- deep_sdm_data(list(toyA = sim$species), validation = "toyA/sp5")
-  calls <- 0L
-  real <- tabpfnsdm:::.deep_macro_auc
-  local_mocked_bindings(.deep_macro_auc = function(...) {
-    calls <<- calls + 1L
-    r <- real(...)
-    ## the first epoch of attempt 0 looks collapsed; later epochs pass (a toy fit can be weak at epoch 0)
-    r$auc <- if (calls == 1L) 0.5 else max(r$auc, 0.6)
-    r
-  })
-  fit <- fit_deep_sdm(d, "deepsdm", max_epochs = 2, batch_size = 64, arch = tiny_deep, threads = 2,
-                      verbose = FALSE)
-  expect_equal(fit$attempt, 1L)
-  expect_equal(nrow(fit$history), 2)
 })
 
 test_that("the corpus project's deep targets build their tables and guard the slow fits", {
@@ -196,6 +140,23 @@ test_that("the corpus project's deep targets build their tables and guard the sl
   expect_s3_class(d, "deep_sdm_data")
   expect_equal(nrow(d$corpus), 2)
   expect_equal(sum(d$species$is_val), 2)
+  ## from the corpus project's chunk files, one corpus at a time: the same table
+  cdir <- file.path(out, "chunks"); dir.create(cdir)
+  files <- c(file.path(cdir, "toyA_chunk0001.rds"), file.path(cdir, "toyA_chunk0002.rds"), file.path(cdir, "toyB_chunk0001.rds"))
+  saveRDS(corpora[[1]][1:2], files[1]); saveRDS(corpora[[1]][-(1:2)], files[2]); saveRDS(corpora[[2]], files[3])
+  expect_equal(e$deep_corpus_source(files)$names, c("toyA", "toyB"))
+  expect_identical(e$deep_validation_species(cfg, files), v)
+  cfg2 <- cfg; cfg2$paths$output <- file.path(out, "from_chunks")
+  expect_identical(readRDS(e$deep_data_file(cfg2, files, "survey", v)), d)
+  ## as targets hands them over: named by branch. The names must not reach the species (v16 run, 2026-11-18)
+  named <- stats::setNames(files, paste0("chunk_files_", c("aa", "bb", "cc"), "_1"))
+  expect_identical(e$deep_validation_species(cfg, named), v)
+  expect_equal(names(e$deep_corpus_source(named)$read("toyA")), names(corpora[[1]]))
+  cfg3 <- cfg; cfg3$paths$output <- file.path(out, "from_named")
+  expect_identical(readRDS(e$deep_data_file(cfg3, named, "survey", v)), d)
+  cfg3$paths$output <- file.path(out, "from_named_block")
+  db <- readRDS(e$deep_data_file(cfg3, named, "block", v))
+  expect_identical(db, deep_sdm_data(corpora, "block", validation = v))
   cfg$deep_sdm$reduced <- FALSE                          # a full fit without a finished run directory stops
   expect_error(e$deep_fit_scores(cfg, f, "deepsdm", 32639L), "slow step")
 })

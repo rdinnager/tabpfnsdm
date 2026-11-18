@@ -60,6 +60,22 @@ scored_species <- function(species, corpus, split, roles = "validation") {
   species[names(species) %in% keep]
 }
 
+#' One species as a hold-out finetuning task (Russell 2026-11-17: the mirror of the survey finetunes). The context is
+#' the species' presence-background rows outside its hold-out and the query is the held-out presence-background rows,
+#' split by the same tabpfnsdm::holdout_splits() call, seed and species name the hold-out evaluation uses
+#' (regime_split()), so the model learns to predict exactly what the hold-out regimes score. NULL when the species
+#' has no valid hold-out (too few presences), as in evaluation.
+holdout_task <- function(x, kind = c("spatial", "random")) {
+  kind <- match.arg(kind)
+  if (kind == "spatial" && is.null(x$train_xy)) return(NULL)
+  h <- tabpfnsdm::holdout_splits(x$train, x$train_xy, kind, species = x$species)
+  if (is.null(h)) return(NULL)
+  xy <- x$train_xy
+  list(train = x$train[h$train, , drop = FALSE], test = x$train[h$test, , drop = FALSE],
+       train_xy = if (!is.null(xy)) xy[h$train, , drop = FALSE], test_xy = if (!is.null(xy)) xy[h$test, , drop = FALSE],
+       source = x$source, species = x$species)
+}
+
 #' Train one finetuned model on the finetuning species of its sources. Settings come from the corpus section of the
 #' configuration (`finetune:`); the all-datasets and leave-one-out models give every source an equal share of
 #' `total` tasks per epoch, refilled from the whole pool (`cap_sources`), the per-dataset models duplicate their
@@ -70,6 +86,12 @@ train_finetune <- function(row, files, split, S, device = "auto") {
   ft <- split[split$role == "finetune" & split$corpus %in% srcs, ]
   sp <- sp[paste0(ft$corpus, "::", ft$species)]
   sp <- sp[!vapply(sp, is.null, TRUE)]
+  ## hold-out finetunes (manifest column `holdout`): each species' task becomes its presence-background hold-out
+  ho <- if (is.null(row$holdout) || is.na(row$holdout)) "" else as.character(row$holdout)
+  if (nzchar(ho)) {
+    sp <- lapply(sp, holdout_task, kind = ho)
+    sp <- sp[!vapply(sp, is.null, TRUE)]
+  }
   if (!length(sp)) stop("no finetuning species for ", row$model)
   F <- S$finetune %||% list()
   multi <- row$kind != "per_dataset"
@@ -85,7 +107,10 @@ train_finetune <- function(row, files, split, S, device = "auto") {
 
 #' R1.4: tune random forest on one source's finetuning species (tabpfnsdm::tune_rf(), the 27-setting grid).
 rf_tune_source <- function(files, split, source, n_select = 20L) {
-  sp <- read_chunks(files)
+  ## read only this source's chunk files (all sources at once in every parallel worker ran a 192 G node out of
+  ## memory, 2026-11-17); chunk files are named <source>_chunkNNNN.rds
+  own <- files[startsWith(basename(files), paste0(source, "_chunk"))]
+  sp <- read_chunks(if (length(own)) own else files)
   ft <- split[split$role == "finetune" & split$corpus == source, ]
   sel <- sp[paste0(ft$corpus, "::", ft$species)]
   sel <- sel[!vapply(sel, is.null, TRUE)]
