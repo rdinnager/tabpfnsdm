@@ -755,7 +755,7 @@ write_toy_sage <- function(dir, n_species = 6L, n_train = 3000L, n_bg = 4000L, n
   }, integer(length(elat))))
   wr("targets/eval_test_targets.h5", "targets", tt)           # species x plots, as R reads SAGE's file
   ## a stand-in for a multi-species model's predictions, in SAGE's predictions format
-  pr <- stats::plogis(qlogis(pmin(pmax(tt, 0.05), 0.95)) * 0.6 + matrix(stats::rnorm(length(tt)), nrow(tt)))
+  pr <- stats::plogis(stats::qlogis(pmin(pmax(tt, 0.05), 0.95)) * 0.6 + matrix(stats::rnorm(length(tt)), nrow(tt)))
   storage.mode(pr) <- "double"
   wr("toy_deepsdm_predictions.h5", "probabilities", pr)
   sub <- sort(unique(unlist(lapply(cells, \(c) c[seq_len(min(length(c), 400L))]))))

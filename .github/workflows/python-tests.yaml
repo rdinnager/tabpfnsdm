@@ -1,0 +1,36 @@
+# Tests of the tabpfnsdm Python package (python/): finetuning task building, block-CV folds, augmentation, the
+# balanced ensemble, scoring and the deep-SDM trainer. CPU only. TabPFN's licensed v3 weights are not available in
+# CI, so the tests that fit TabPFN skip themselves when no checkpoint is cached; run them locally with the weights.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+name: python-tests
+
+permissions: read-all
+
+jobs:
+  pytest:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ['3.10', '3.12']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+      - name: Install (CPU torch, the pinned TabPFN)
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install "tabpfn>=8.3,<9" numpy pandas pytest
+      - name: pytest
+        working-directory: python
+        env:
+          HF_HUB_OFFLINE: "1"
+        run: python -m pytest tests -q -p no:cacheprovider

@@ -77,9 +77,9 @@ sim_did <- function(scores, bias, metric = "roc_auc", reference = "default", fin
     do.call(rbind, lapply(names(g), function(k) {
       x <- g[[k]]
       cbind(x[1, by, drop = FALSE],
-            setNames(as.data.frame(t(summ(x$survey))), c("n", "survey", "survey_lo", "survey_hi")),
-            setNames(as.data.frame(t(summ(x$holdout))[, -1, drop = FALSE]), c("holdout", "holdout_lo", "holdout_hi")),
-            setNames(as.data.frame(t(summ(x$did))[, -1, drop = FALSE]), c("did", "did_lo", "did_hi")))
+            stats::setNames(as.data.frame(t(summ(x$survey))), c("n", "survey", "survey_lo", "survey_hi")),
+            stats::setNames(as.data.frame(t(summ(x$holdout))[, -1, drop = FALSE]), c("holdout", "holdout_lo", "holdout_hi")),
+            stats::setNames(as.data.frame(t(summ(x$did))[, -1, drop = FALSE]), c("did", "did_lo", "did_hi")))
     }))
   }
   slope <- do.call(rbind, lapply(split(d, d$arm), function(x) {
