@@ -72,3 +72,14 @@ test_that("bad input is rejected clearly", {
   expect_error(compare_models(d, reference = "maxnet"), "not in `scores`")
   expect_error(compare_models(rbind(d, d[1, ])), "more than one value")
 })
+
+test_that("the bootstrap gives identical draws on one and two CPUs (workers get lme4)", {
+  skip_on_cran()
+  set.seed(1)
+  g <- expand.grid(corpus = paste0("c", 1:3), species = paste0("s", 1:8), model = c("default", "rf"),
+                   stringsAsFactors = FALSE)
+  g$value <- 0.8 + 0.02 * (g$model == "rf") + stats::rnorm(nrow(g), 0, 0.05)
+  a <- suppressMessages(compare_models(g, reference = "default", nsim = 10, ncpus = 1))
+  b <- suppressMessages(compare_models(g, reference = "default", nsim = 10, ncpus = 2))
+  expect_identical(attr(a, "boot"), attr(b, "boot"))
+})

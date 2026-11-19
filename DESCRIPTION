@@ -19,6 +19,7 @@ RoxygenNote: 7.3.3
 Depends:
     R (>= 4.1)
 Imports:
+    parallel,
     parsnip (>= 1.2.0),
     reticulate (>= 1.41),
     rlang,

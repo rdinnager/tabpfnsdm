@@ -81,26 +81,42 @@ species_measures_from_chunks <- function(files) {
 #' the 3 x 3 window of 0.05-degree cells around the site (about 15 km). The release thins records to one per
 #' 30 arc-second cell and species, so this counts species-cells rather than raw records.
 site_effort_from_chunks <- function(files, cell_deg = 0.05, half_width = 1L) {
-  sp <- do.call(c, lapply(files, readRDS))
-  by_corpus <- split(names(sp), vapply(sp, \(x) x$source %||% NA_character_, ""))
-  out <- lapply(names(by_corpus), function(cp) {
-    nm <- by_corpus[[cp]]
-    pres <- do.call(rbind, lapply(nm, function(s) {
-      x <- sp[[s]]
-      if (is.null(x$train_xy)) return(NULL)
-      p <- as.character(x$train$occ) %in% c("1", "yes")
-      tabpfnsdm:::.lonlat(x$train_xy)[p, c("lon", "lat"), drop = FALSE]   # by name, never position (Russell 2026-11-18)
-    }))
-    if (is.null(pres)) return(NULL)
-    names(pres) <- c("lon", "lat")
-    do.call(rbind, lapply(nm, function(s) {
-      x <- sp[[s]]
-      if (is.null(x$test_xy)) return(NULL)
-      data.frame(corpus = cp, species = s, site = seq_len(nrow(x$test_xy)),
-                 effort = tabpfnsdm::site_effort(pres, x$test_xy, cell_deg = cell_deg, half_width = half_width))
+  ## One corpus's chunk files at a time (reading every chunk at once took 44 GB), and the corpus's presence records
+  ## counted into cells ONCE, then looked up for each species (it used to re-count every record for every species).
+  ## Same values: site_effort() keys records by floor(coord / cell_deg), and a cell's centre falls in that cell.
+  ## 2026-11-18 tabpfn-rev-orch.
+  grp <- sub("_chunk[0-9]+[.]rds$", "", basename(files))
+  out <- lapply(split(files, grp), function(ff) {
+    sp <- do.call(c, lapply(ff, readRDS))
+    by_corpus <- split(names(sp), vapply(sp, \(x) x$source %||% NA_character_, ""))
+    do.call(rbind, lapply(names(by_corpus), function(cp) {
+      nm <- by_corpus[[cp]]
+      pres <- do.call(rbind, lapply(nm, function(s) {
+        x <- sp[[s]]
+        if (is.null(x$train_xy)) return(NULL)
+        p <- as.character(x$train$occ) %in% c("1", "yes")
+        tabpfnsdm:::.lonlat(x$train_xy)[p, c("lon", "lat"), drop = FALSE]   # by name, never position (Russell 2026-11-18)
+      }))
+      if (is.null(pres)) return(NULL)
+      cells <- effort_cells(pres$lon, pres$lat, cell_deg)
+      do.call(rbind, lapply(nm, function(s) {
+        x <- sp[[s]]
+        if (is.null(x$test_xy)) return(NULL)
+        data.frame(corpus = cp, species = s, site = seq_len(nrow(x$test_xy)),
+                   effort = tabpfnsdm::site_effort(cells[, c("lon", "lat")], x$test_xy, counts = cells$n,
+                                                   cell_deg = cell_deg, half_width = half_width))
+      }))
     }))
   })
-  do.call(rbind, out)
+  do.call(rbind, unname(out))
+}
+
+#' Records counted into cell_deg cells: one row per occupied cell, at the cell centre, with its record count `n`.
+effort_cells <- function(lon, lat, cell_deg) {
+  ok <- is.finite(lon) & is.finite(lat)
+  cx <- floor(lon[ok] / cell_deg); cy <- floor(lat[ok] / cell_deg)
+  key <- paste(cx, cy); u <- !duplicated(key)
+  data.frame(lon = (cx[u] + 0.5) * cell_deg, lat = (cy[u] + 0.5) * cell_deg, n = tabulate(match(key, key[u])))
 }
 
 #' The per-site survey predictions the corpus project saved (write_site_preds()).

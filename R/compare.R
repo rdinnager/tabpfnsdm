@@ -124,12 +124,11 @@ compare_models <- function(scores, reference = "default", contrasts = NULL, comp
   ## The formula is inlined into the call: lme4 evaluates a formula passed as a variable in a frame
   ## where it may not exist ("object not found" from mkFormula).
   ctrl <- lme4::lmerControl(optimizer = "bobyqa", calc.derivs = FALSE)
-  fit <- eval(bquote(lme4::lmer(.(form), data = d, REML = TRUE, control = ctrl)))
+  ## data and control are inlined too: bootMer() re-evaluates this call from another frame (.boot_mer())
+  fit <- eval(bquote(lme4::lmer(.(form), data = .(d), REML = TRUE, control = .(ctrl))))
   fe <- lme4::fixef(fit)
   names(fe) <- sub("^model", "", names(fe))
-  bt <- .with_seed(seed, lme4::bootMer(fit, \(m) lme4::fixef(m), nsim = nsim, type = "parametric",
-                                       use.u = FALSE, parallel = if (ncpus > 1) "snow" else "no",
-                                       ncpus = ncpus))
+  bt <- .boot_mer(fit, nsim, seed, ncpus)
   B <- bt$t
   colnames(B) <- names(fe)
   a <- (1 - level) / 2

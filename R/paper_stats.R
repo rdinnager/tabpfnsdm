@@ -38,14 +38,29 @@ complete_species <- function(scores, optional = "maxnet") {
 
 ## Parametric bootstrap of the fixed effects, the paper's way (bootMer, use.u = FALSE, seed first).
 .boot_fixef <- function(fit, nsim, seed, ncpus) {
-  bt <- .with_seed(seed, lme4::bootMer(fit, \(m) lme4::fixef(m), nsim = nsim, type = "parametric",
-                                       use.u = FALSE, parallel = if (ncpus > 1) "snow" else "no",
-                                       ncpus = ncpus))
+  bt <- .boot_mer(fit, nsim, seed, ncpus)
   B <- bt$t
   colnames(B) <- names(lme4::fixef(fit))
   B
 }
 .q <- function(v, p) unname(stats::quantile(v, p, na.rm = TRUE))
+
+## bootMer() with its refits spread over `ncpus` workers. Forked workers on Unix inherit the loaded packages;
+## on Windows a socket cluster is started with lme4 loaded and this session's library paths. (parallel = "snow"
+## without a cluster left lme4 unloaded on the workers: "object 'mkGlmerDevfun' not found", 2026-11-18.)
+## bootMer simulates every bootstrap response in the main process first, so the result does not depend on the backend.
+.boot_mer <- function(fit, nsim, seed, ncpus) {
+  f <- \(m) lme4::fixef(m)
+  if (ncpus <= 1) return(.with_seed(seed, lme4::bootMer(fit, f, nsim = nsim, type = "parametric", use.u = FALSE)))
+  if (.Platform$OS.type == "unix")
+    return(.with_seed(seed, lme4::bootMer(fit, f, nsim = nsim, type = "parametric", use.u = FALSE,
+                                          parallel = "multicore", ncpus = ncpus)))
+  cl <- parallel::makePSOCKcluster(ncpus)
+  on.exit(parallel::stopCluster(cl), add = TRUE)
+  parallel::clusterCall(cl, function(p) { .libPaths(p); loadNamespace("lme4"); NULL }, .libPaths())
+  .with_seed(seed, lme4::bootMer(fit, f, nsim = nsim, type = "parametric", use.u = FALSE,
+                                 parallel = "snow", ncpus = ncpus, cl = cl))
+}
 .pboot <- function(v) 2 * min(mean(v <= 0), mean(v >= 0))
 .lmer <- function(form, d) {
   ctrl <- lme4::lmerControl(optimizer = "bobyqa", calc.derivs = FALSE)
