@@ -49,6 +49,31 @@ test_that("block_cost: per-model drop from the survey test to block CV", {
   expect_true(all(r$drop < 0))                   # the toy block test is 0.04 harder
 })
 
+test_that("hold-out and block-cost: pooled is the default, the mixed models still run", {
+  skip_if_not_installed("lme4")
+  ms <- c("default", "per_dataset", "rf", "gam")
+  h <- roc[roc$regime == "holdout_random" & roc$model %in% ms, ]
+  s <- roc[roc$regime == "survey" & roc$model %in% ms, ]
+  rp <- holdout_vs_survey(h, s, nsim = 30)
+  expect_equal(rp$method, "pooled")
+  expect_equal(rp$means$est[rp$means$model == "rf" & rp$means$test == "survey"],
+               mean(s$value[s$model == "rf"]))
+  rm <- holdout_vs_survey(h, s, nsim = 30, method = "mixed")
+  expect_setequal(rm$gaps$model, ms)
+  d <- complete_species(roc[roc$regime %in% c("survey", "block"), ])
+  bm <- block_cost(d, nsim = 30, method = "mixed")
+  expect_true(all(bm$drop < 0))
+})
+
+test_that("dataset_means: every dataset counts once", {
+  d <- data.frame(corpus = c("a", "a", "a", "b", "a", "a", "a", "b"), species = c(1:4, 1:4),
+                  model = rep(c("default", "ft"), each = 4), value = c(0.6, 0.6, 0.6, 0.9, 0.7, 0.7, 0.7, 0.9))
+  r <- dataset_means(d)
+  expect_equal(r$mean[r$model == "default"], mean(c(0.6, 0.9)))
+  expect_equal(r$diff[r$model == "ft"], mean(c(0.1, 0)))
+  expect_equal(r$corpora_above_reference[r$model == "ft"], 1L)
+})
+
 test_that("covariate_curve and slope_contrasts read the joint model with slopes", {
   skip_if_not_installed("lme4")
   me <- .toy_measures(4, 10)

@@ -12,7 +12,8 @@ holdout_vs_survey(
   optional = "maxnet",
   nsim = 1000L,
   seed = 32639L,
-  ncpus = 1L
+  ncpus = 1L,
+  method = c("pooled", "mixed")
 )
 }
 \arguments{
@@ -25,7 +26,11 @@ for one metric on the hold-out and on the survey test.}
 
 \item{optional}{Models exempt from the complete-species rule.}
 
-\item{nsim, seed, ncpus}{Parametric bootstrap draws, seed and cores.}
+\item{nsim, seed, ncpus}{Bootstrap draws, seed and cores (cores for \code{"mixed"} only).}
+
+\item{method}{\code{"pooled"} (the paper's headline: means over species pooled across datasets,
+intervals from resampling species) or \code{"mixed"} (the joint mixed model above, parametric
+bootstrap).}
 }
 \value{
 A list: \code{gaps} (one row per model) and \code{means} (one row per model and test), and

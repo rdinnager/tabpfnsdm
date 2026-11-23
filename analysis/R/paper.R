@@ -41,23 +41,31 @@ table1_scores <- function(scores, metrics = c("roc_auc", "pr_auc", "calibration_
 }
 
 ## ---- Table 1 and Figure 2 ------------------------------------------------------------------------------
-#' Table 1: one joint model per regime x metric (compare_models), reference default TabPFN. Only the survey tests
-#' (as-is and block CV); the hold-outs are a separate analysis. 68% intervals of the differences (the figure's
-#' bars, about +-1 SE) are added from the same bootstrap draws.
+#' Table 1: species-pooled means and paired differences from default TabPFN per regime x metric (compare_models,
+#' method "pooled", species bootstrap; Russell 2026-11-17/23). Only the survey tests (as-is and block CV); the
+#' hold-outs are a separate analysis. 68% intervals of the differences are the figure's bars.
 table1_joint <- function(scores, nsim = 1000L, ncpus = 1L, metrics = c("roc_auc", "pr_auc"),
                          regimes = c("survey", "block")) {
   out <- list()
   for (rg in regimes) for (mt in metrics) {
     g <- .slice(scores, rg, mt, TABLE1_MODELS)[, c("corpus", "species", "model", "value")]
     if (length(unique(g$model)) < 2 || !"default" %in% g$model) next
-    r <- tabpfnsdm::compare_models(g, reference = "default", optional = "maxnet", nsim = nsim, ncpus = ncpus)
-    B <- attr(r, "boot")
-    r <- as.data.frame(unclass(r))
-    d68 <- t(vapply(r$model, \(m) stats::setNames(stats::quantile(B[, m] - B[, "default"], c(0.16, 0.84), names = FALSE), c("lo", "hi")), c(lo = 0, hi = 0)))
-    r$diff_lo68 <- ifelse(r$model == "default", NA, d68[, "lo"])
-    r$diff_hi68 <- ifelse(r$model == "default", NA, d68[, "hi"])
+    r <- as.data.frame(unclass(tabpfnsdm::compare_models(g, reference = "default", optional = "maxnet", nsim = nsim,
+                                                         method = "pooled")))
     r$regime <- rg; r$metric <- mt; r$reference <- "default"
     out[[length(out) + 1L]] <- r
+  }
+  do.call(rbind, out)
+}
+
+#' Table S21: the means of per-dataset means beside Table 1's pooled means (same species, same models).
+table_s21 <- function(scores, metrics = c("roc_auc", "pr_auc"), regimes = c("survey", "block")) {
+  out <- list()
+  for (rg in regimes) for (mt in metrics) {
+    g <- .slice(scores, rg, mt, TABLE1_MODELS)
+    if (!"default" %in% g$model) next
+    g <- tabpfnsdm::complete_species(g)
+    out[[length(out) + 1L]] <- cbind(regime = rg, metric = mt, tabpfnsdm::dataset_means(g, "default"))
   }
   do.call(rbind, out)
 }

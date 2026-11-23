@@ -79,7 +79,31 @@ test_that("the bootstrap gives identical draws on one and two CPUs (workers get 
   g <- expand.grid(corpus = paste0("c", 1:3), species = paste0("s", 1:8), model = c("default", "rf"),
                    stringsAsFactors = FALSE)
   g$value <- 0.8 + 0.02 * (g$model == "rf") + stats::rnorm(nrow(g), 0, 0.05)
-  a <- suppressMessages(compare_models(g, reference = "default", nsim = 10, ncpus = 1))
-  b <- suppressMessages(compare_models(g, reference = "default", nsim = 10, ncpus = 2))
+  a <- suppressMessages(compare_models(g, reference = "default", nsim = 10, ncpus = 1, method = "mixed"))
+  b <- suppressMessages(compare_models(g, reference = "default", nsim = 10, ncpus = 2, method = "mixed"))
   expect_identical(attr(a, "boot"), attr(b, "boot"))
+})
+
+test_that("the pooled method gives means over species and mean paired differences", {
+  d <- sim_scores()
+  d <- d[!(d$model == "rf" & d$corpus == "c1"), ]               # rf optional: fewer species
+  res <- compare_models(d, optional = "rf", nsim = 200)
+  expect_identical(attr(res, "method"), "pooled")
+  mean_of <- \(m) mean(d$value[d$model == m])
+  expect_equal(res$mean[res$model == "default"], mean_of("default"))
+  expect_equal(res$mean[res$model == "rf"], mean_of("rf"))
+  ## rf's difference is paired over the species both scored, not a difference of means over different species
+  w <- reshape(d[d$model %in% c("rf", "default"), ], idvar = c("corpus", "species"), timevar = "model",
+               direction = "wide")
+  ok <- !is.na(w$value.rf)
+  expect_equal(res$diff[res$model == "rf"], mean(w$value.rf[ok] - w$value.default[ok]))
+  expect_true(all(res$diff_lo68 >= res$diff_lo, res$diff_hi68 <= res$diff_hi, na.rm = TRUE))
+  expect_error(compare_models(d, slopes = "value", method = "pooled"), "Slopes need")
+})
+
+test_that("the mixed method is still available", {
+  skip_if_not_installed("lme4")
+  res <- compare_models(sim_scores(), nsim = 50, method = "mixed")
+  expect_identical(attr(res, "method"), "mixed")
+  expect_lt(abs(res$diff[res$model == "finetuned"] - 0.02), 0.006)
 })

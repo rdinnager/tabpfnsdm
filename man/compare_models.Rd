@@ -2,7 +2,7 @@
 % Please edit documentation in R/compare.R
 \name{compare_models}
 \alias{compare_models}
-\title{Compare models across species and datasets with one joint mixed model}
+\title{Compare models across species and datasets}
 \usage{
 compare_models(
   scores,
@@ -15,7 +15,8 @@ compare_models(
   seed = 32639L,
   ncpus = 1L,
   slopes = NULL,
-  log10_slopes = TRUE
+  log10_slopes = TRUE,
+  method = NULL
 )
 }
 \arguments{
@@ -47,6 +48,10 @@ section on slopes).}
 
 \item{log10_slopes}{Take \code{log10} of the covariates before centring (the paper: \code{TRUE});
 rows with a non-positive or missing covariate are dropped.}
+
+\item{method}{\code{"pooled"} (species-pooled means, species bootstrap) or \code{"mixed"} (the joint
+mixed model, parametric bootstrap). \code{NULL} picks \code{"mixed"} when \code{slopes} are given and
+\code{"pooled"} otherwise. \code{ncpus} applies to \code{"mixed"} only.}
 }
 \value{
 A data frame of class \code{sdm_comparison}, one row per model then one per extra
@@ -59,10 +64,18 @@ bootstrap draws are attached as attributes \code{fit} and \code{boot}. A \code{t
 attribute \code{centre}.
 }
 \description{
-The paper's statistics for Table 1. One linear mixed model is fitted to the per-species
-scores of every model,
+The paper's statistics for Table 1. With \code{method = "pooled"} (the paper's headline, and the
+default without \code{slopes}), each model's score is its mean over species, pooled across
+datasets, and its difference from \code{reference} is the mean paired difference over the species
+both scored. Intervals come from a bootstrap that resamples species with replacement
+(percentile intervals, seed set first); the p-value is as below. The 68\% intervals of the
+differences (\code{diff_lo68}, \code{diff_hi68}) are returned too. Datasets enter only through
+\code{corpora_above_reference}.
 }
 \details{
+With \code{method = "mixed"} (and always with \code{slopes}), one linear mixed model is fitted to the
+per-species scores of every model,
+
 \code{value ~ 0 + model + (1 | corpus) + (1 | corpus:species) + (1 | corpus:model)},
 
 by REML (lme4, \code{bobyqa}). The fixed effect of a model is its corpus-balanced mean score,

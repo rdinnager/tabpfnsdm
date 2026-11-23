@@ -1,7 +1,15 @@
-#' Compare models across species and datasets with one joint mixed model
+#' Compare models across species and datasets
 #'
-#' The paper's statistics for Table 1. One linear mixed model is fitted to the per-species
-#' scores of every model,
+#' The paper's statistics for Table 1. With `method = "pooled"` (the paper's headline, and the
+#' default without `slopes`), each model's score is its mean over species, pooled across
+#' datasets, and its difference from `reference` is the mean paired difference over the species
+#' both scored. Intervals come from a bootstrap that resamples species with replacement
+#' (percentile intervals, seed set first); the p-value is as below. The 68% intervals of the
+#' differences (`diff_lo68`, `diff_hi68`) are returned too. Datasets enter only through
+#' `corpora_above_reference`.
+#'
+#' With `method = "mixed"` (and always with `slopes`), one linear mixed model is fitted to the
+#' per-species scores of every model,
 #'
 #' `value ~ 0 + model + (1 | corpus) + (1 | corpus:species) + (1 | corpus:model)`,
 #'
@@ -48,6 +56,9 @@
 #'   section on slopes).
 #' @param log10_slopes Take `log10` of the covariates before centring (the paper: `TRUE`);
 #'   rows with a non-positive or missing covariate are dropped.
+#' @param method `"pooled"` (species-pooled means, species bootstrap) or `"mixed"` (the joint
+#'   mixed model, parametric bootstrap). `NULL` picks `"mixed"` when `slopes` are given and
+#'   `"pooled"` otherwise. `ncpus` applies to `"mixed"` only.
 #' @return A data frame of class `sdm_comparison`, one row per model then one per extra
 #'   contrast: `model` (or `contrast`), `n_species`, `n_corpora`, `mean` and its interval
 #'   (`mean_lo`, `mean_hi`), the difference from `reference` (`diff`, `diff_lo`, `diff_hi`,
@@ -69,8 +80,10 @@
 #' }
 compare_models <- function(scores, reference = "default", contrasts = NULL, complete = TRUE,
                            optional = NULL, nsim = 1000L, level = 0.95, seed = 32639L, ncpus = 1L,
-                           slopes = NULL, log10_slopes = TRUE) {
-  .need("lme4", "joint model")
+                           slopes = NULL, log10_slopes = TRUE, method = NULL) {
+  method <- match.arg(method %||% if (length(slopes)) "mixed" else "pooled", c("pooled", "mixed"))
+  if (method == "pooled" && length(slopes)) stop("Slopes need `method = \"mixed\"`.", call. = FALSE)
+  if (method == "mixed") .need("lme4", "joint model")
   need <- c("corpus", "species", "model", "value", slopes)
   miss <- setdiff(need, names(scores))
   if (length(miss)) stop("`scores` lacks columns: ", paste(miss, collapse = ", "), call. = FALSE)
@@ -104,6 +117,7 @@ compare_models <- function(scores, reference = "default", contrasts = NULL, comp
     d <- d[key %in% full, , drop = FALSE]
   }
   if (!nrow(d)) stop("No species is scored by every model.", call. = FALSE)
+  if (method == "pooled") return(.compare_pooled(d, models, reference, contrasts, nsim, level, seed))
 
   d$model <- factor(d$model, levels = models)
   d$corpus <- factor(d$corpus)
@@ -200,6 +214,7 @@ compare_models <- function(scores, reference = "default", contrasts = NULL, comp
   attr(out, "boot") <- B
   attr(out, "reference") <- reference
   attr(out, "log10_slopes") <- log10_slopes
+  attr(out, "method") <- "mixed"
   class(out) <- c("sdm_comparison", "data.frame")
   out
 }
@@ -215,4 +230,55 @@ print.sdm_comparison <- function(x, digits = 3, ...) {
   y[num] <- lapply(y[num], round, digits)
   print(y, row.names = FALSE)
   invisible(x)
+}
+
+## method = "pooled": means over species, paired differences, species bootstrap. `d` is already restricted to the
+## complete species. 2026-11-23 tabpfn-rev-orch (Russell: species-pooled means are the headline; species bootstrap).
+.compare_pooled <- function(d, models, reference, contrasts, nsim, level, seed) {
+  d$model <- as.character(d$model)
+  d$cs <- paste(d$corpus, d$species, sep = "\r")
+  wide <- stats::reshape(d[, c("cs", "corpus", "model", "value")], idvar = c("cs", "corpus"),
+                         timevar = "model", direction = "wide")
+  names(wide) <- sub("^value[.]", "", names(wide))
+  nms <- names(contrasts) %||% rep("", length(contrasts))
+  pairs <- c(lapply(setdiff(models, reference), \(m) c(m, reference)), contrasts)
+  for (cc in contrasts) if (length(cc) != 2 || !all(cc %in% models))
+    stop("Each contrast must name two models in `scores`.", call. = FALSE)
+  dk <- vapply(pairs, \(cc) paste(cc[1], "-", cc[2]), "")
+  X <- cbind(as.matrix(wide[, models, drop = FALSE]),
+             vapply(pairs, \(cc) wide[[cc[1]]] - wide[[cc[2]]], numeric(nrow(wide))))
+  colnames(X) <- c(models, dk)
+  bt <- .species_boot(X, nsim, seed)
+  est <- bt$est; B <- bt$B
+  a <- (1 - level) / 2
+  above <- function(m, r) {
+    ok <- !is.na(wide[[m]]) & !is.na(wide[[r]])
+    if (!any(ok)) return(NA_integer_)
+    sum(tapply(wide[[m]][ok] - wide[[r]][ok], wide$corpus[ok], mean) > 0)
+  }
+  row <- function(m, r, contrast) {
+    isref <- is.null(r)
+    k <- if (isref) NA_character_ else paste(m, "-", r)
+    dv <- if (isref) NULL else B[, k]
+    data.frame(model = m, n_species = sum(!is.na(wide[[m]])), n_corpora = length(unique(wide$corpus[!is.na(wide[[m]])])),
+               mean = unname(est[[m]]), mean_lo = .q(B[, m], a), mean_hi = .q(B[, m], 1 - a),
+               diff = if (isref) 0 else unname(est[[k]]),
+               diff_lo = if (isref) NA_real_ else .q(dv, a), diff_hi = if (isref) NA_real_ else .q(dv, 1 - a),
+               diff_p = if (isref) NA_real_ else .pboot(dv),
+               corpora_above_reference = if (isref) NA_integer_ else above(m, r),
+               diff_lo68 = if (isref) NA_real_ else .q(dv, 0.16), diff_hi68 = if (isref) NA_real_ else .q(dv, 0.84),
+               contrast = contrast)
+  }
+  out <- do.call(rbind, c(list(row(reference, NULL, NA_character_)),
+                          lapply(setdiff(models, reference), \(m) row(m, reference, paste(m, "-", reference))),
+                          lapply(seq_along(contrasts), \(i) row(contrasts[[i]][1], contrasts[[i]][2],
+                                                               if (nzchar(nms[i])) nms[i] else dk[length(models) - 1 + i]))))
+  out$term <- "level"
+  rownames(out) <- NULL
+  attr(out, "boot") <- B[, models, drop = FALSE]
+  attr(out, "boot_diff") <- B[, dk, drop = FALSE]
+  attr(out, "reference") <- reference
+  attr(out, "method") <- "pooled"
+  class(out) <- c("sdm_comparison", "data.frame")
+  out
 }

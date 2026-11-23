@@ -10,7 +10,8 @@ block_cost(
   optional = "maxnet",
   nsim = 1000L,
   seed = 32639L,
-  ncpus = 1L
+  ncpus = 1L,
+  method = c("pooled", "mixed")
 )
 }
 \arguments{
@@ -22,7 +23,11 @@ block_cost(
 
 \item{optional}{Models that do not decide which species are scored under both tests.}
 
-\item{nsim, seed, ncpus}{Parametric bootstrap draws, seed and cores.}
+\item{nsim, seed, ncpus}{Bootstrap draws, seed and cores (cores for \code{"mixed"} only).}
+
+\item{method}{\code{"pooled"} (the paper's headline: means over species pooled across datasets,
+intervals from resampling species) or \code{"mixed"} (the joint mixed model above, parametric
+bootstrap).}
 }
 \value{
 A data frame, one row per model, with the bootstrap draws as attribute \code{boot}.

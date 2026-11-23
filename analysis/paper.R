@@ -58,6 +58,8 @@ analyses <- list(
   tar_target(table1_files, c(write_csv_atomic(table1, P("table1.csv")),
                              { f <- P("table1.md"); t <- paste0(f, ".tmp"); writeLines(table1_markdown(table1), t, useBytes = TRUE)
                                file.rename(t, f); f }), format = "file"),
+  tar_target(s21, table_s21(scores)),
+  tar_target(s21_file, write_csv_atomic(s21, P("tableS21_dataset_means.csv")), format = "file"),
   tar_target(species_tab, species_table(scores, measures)),
   tar_target(species_tab_file, write_csv_atomic(species_tab, P("tableS_species_metrics.csv")), format = "file"),
   ## hold-out versus survey (R1.7)
@@ -136,6 +138,7 @@ numbers <- list(
     numbers_table1(table1),
     as_numbers(table1[table1$term == "level" & table1$model == "default", ], "counts.table1", c("regime", "metric"),
                c("n_species", "n_corpora"), "table1"),
+    as_numbers(s21, "s21", c("regime", "metric", "model"), c("n_corpora", "mean", "diff", "corpora_above_reference"), "table_s21"),
     as_numbers(holdout$gaps, "holdout", c("holdout", "metric", "model"),
                c("n_species", "gap", "gap_lo95", "gap_hi95", "gap_vs_baseline", "vs_baseline_lo95", "vs_baseline_hi95",
                  "vs_baseline_p", "holdout_vs_reference", "survey_vs_reference", "did", "did_lo95", "did_hi95", "did_p"),

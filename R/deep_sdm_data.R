@@ -201,6 +201,10 @@ print.deep_sdm_data <- function(x, ...) {
   invisible(x)
 }
 
+## The column layout of the export's headerless label files (int32 triplets, row-major), named once here and
+## in the Python trainer (deep_sdm.py LAB_*): every use indexes by these names, never by position.
+.deep_lab_cols <- list(train = c("species", "cell", "y"), test = c("species", "site", "y"))
+
 #' Read the revision's binary export of the deep-SDM training table
 #'
 #' The revision trained the deep SDMs in Python from a binary export written by
@@ -214,10 +218,6 @@ print.deep_sdm_data <- function(x, ...) {
 #' @param corpora Corpus names; default every corpus under `dir/regime`.
 #' @return A `deep_sdm_data` object (`regime` is `"survey"` for `"asis"`).
 #' @export
-## The column layout of the export's headerless label files (int32 triplets, row-major), named once here and
-## in the Python trainer (deep_sdm.py LAB_*): every use indexes by these names, never by position.
-.deep_lab_cols <- list(train = c("species", "cell", "y"), test = c("species", "site", "y"))
-
 read_deep_export <- function(dir, regime = c("asis", "block"), corpora = NULL) {
   regime <- match.arg(regime)
   root <- file.path(dir, regime)

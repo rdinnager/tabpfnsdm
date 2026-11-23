@@ -91,13 +91,17 @@ complete_species <- function(scores, optional = "maxnet") {
 #' @param reference Model the difference in differences is taken against.
 #' @param baseline Model whose gap every other gap is compared with.
 #' @param optional Models exempt from the complete-species rule.
-#' @param nsim,seed,ncpus Parametric bootstrap draws, seed and cores.
+#' @param nsim,seed,ncpus Bootstrap draws, seed and cores (cores for `"mixed"` only).
+#' @param method `"pooled"` (the paper's headline: means over species pooled across datasets,
+#'   intervals from resampling species) or `"mixed"` (the joint mixed model above, parametric
+#'   bootstrap).
 #' @return A list: `gaps` (one row per model) and `means` (one row per model and test), and
 #'   the bootstrap draws as `boot`.
 #' @export
 holdout_vs_survey <- function(holdout, survey, reference = "default", baseline = "rf", optional = "maxnet",
-                              nsim = 1000L, seed = 32639L, ncpus = 1L) {
-  .need("lme4", "hold-out comparison")
+                              nsim = 1000L, seed = 32639L, ncpus = 1L, method = c("pooled", "mixed")) {
+  method <- match.arg(method)
+  if (method == "mixed") .need("lme4", "hold-out comparison")
   cols <- c("corpus", "species", "model", "value")
   d <- rbind(cbind(as.data.frame(holdout)[, cols], test = "holdout"),
              cbind(as.data.frame(survey)[, cols], test = "survey"))
@@ -112,6 +116,7 @@ holdout_vs_survey <- function(holdout, survey, reference = "default", baseline =
   if (!nrow(d)) stop("No species is scored by every model on both tests.", call. = FALSE)
   ms <- c(intersect(c(reference, baseline), unique(d$model)), setdiff(unique(d$model), c(reference, baseline)))
   for (m in c(reference, baseline)) if (!m %in% ms) stop("Model \"", m, "\" is not in the scores.", call. = FALSE)
+  if (method == "pooled") return(.holdout_pooled(d, ms, reference, baseline, nsim, seed))
   d$model <- factor(d$model, levels = ms)
   d$test <- factor(d$test, levels = c("holdout", "survey"))
   d$ct <- interaction(d$corpus, d$test, drop = TRUE)
@@ -175,8 +180,10 @@ holdout_vs_survey <- function(holdout, survey, reference = "default", baseline =
 #' @inheritParams holdout_vs_survey
 #' @return A data frame, one row per model, with the bootstrap draws as attribute `boot`.
 #' @export
-block_cost <- function(scores, baseline = "rf", optional = "maxnet", nsim = 1000L, seed = 32639L, ncpus = 1L) {
-  .need("lme4", "block-CV cost")
+block_cost <- function(scores, baseline = "rf", optional = "maxnet", nsim = 1000L, seed = 32639L, ncpus = 1L,
+                       method = c("pooled", "mixed")) {
+  method <- match.arg(method)
+  if (method == "mixed") .need("lme4", "block-CV cost")
   d <- as.data.frame(scores)[, c("regime", "corpus", "species", "model", "value")]
   d <- d[is.finite(d$value) & d$regime %in% c("survey", "block"), , drop = FALSE]
   both_models <- names(which(tapply(d$regime, d$model, \(r) length(unique(r))) == 2))
@@ -186,6 +193,7 @@ block_cost <- function(scores, baseline = "rf", optional = "maxnet", nsim = 1000
   d <- d[d$model %in% both_models & paste(d$corpus, d$species, sep = "\r") %in% both_sp, , drop = FALSE]
   if (!baseline %in% d$model) stop("Model \"", baseline, "\" is not scored under both tests.", call. = FALSE)
   ms <- c(baseline, setdiff(unique(d$model), baseline))
+  if (method == "pooled") return(.block_cost_pooled(d, ms, baseline, nsim, seed))
   d$model <- factor(d$model, levels = ms)
   d$regime <- factor(d$regime, levels = c("survey", "block"))
   d$corpus <- factor(d$corpus)
