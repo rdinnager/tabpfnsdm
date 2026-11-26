@@ -47,34 +47,54 @@ save_figure <- function(p, path, width_cm, height_cm) {
   }, "")
 }
 
-## ---- Figure 2: difference from default TabPFN, ROC-AUC against PR-AUC, both tests ------------------------------
-fig_results <- function(t1) {
-  t1 <- t1[t1$term == "level" & !t1$model %in% c("default", BLOCK_TRAINED), ]
-  a <- t1[t1$metric == "roc_auc", ]; b <- t1[t1$metric == "pr_auc", ]
-  d <- merge(a[, c("regime", "model", "diff", "diff_lo68", "diff_hi68")],
-             b[, c("regime", "model", "diff", "diff_lo68", "diff_hi68")], by = c("regime", "model"), suffixes = c("_roc", "_pr"))
-  d$group <- ifelse(d$model %in% CLASSICAL, "Classical model", "Finetuned TabPFN")
-  d$panel <- factor(c(survey = "(A) Survey test, sites not spatially separated",
-                      block = "(B) Spatial block cross-validation, 50 km blocks")[d$regime],
-                    levels = c("(A) Survey test, sites not spatially separated", "(B) Spatial block cross-validation, 50 km blocks"))
-  d$short <- SHORT[d$model]
-  origin <- data.frame(panel = factor(levels(d$panel), levels = levels(d$panel)), x = 0, y = 0)
-  ggplot2::ggplot(d, ggplot2::aes(diff_roc, diff_pr, colour = group)) +
-    ggplot2::geom_hline(yintercept = 0, colour = "grey60", linewidth = 0.3) +
-    ggplot2::geom_vline(xintercept = 0, colour = "grey60", linewidth = 0.3) +
-    ggplot2::geom_point(data = origin, ggplot2::aes(x, y), inherit.aes = FALSE, shape = 4, size = 2.5) +
-    ggplot2::geom_text(data = origin, ggplot2::aes(x, y, label = "Default TabPFN"), inherit.aes = FALSE,
-                       size = T7, hjust = 1.1, vjust = -0.8) +
-    ggplot2::geom_errorbar(ggplot2::aes(ymin = diff_lo68_pr, ymax = diff_hi68_pr), width = 0, linewidth = 0.6) +
-    ggplot2::geom_errorbar(ggplot2::aes(xmin = diff_lo68_roc, xmax = diff_hi68_roc), width = 0, linewidth = 0.6,
-                           orientation = "y") +
+## ---- Figure 3: ROC-AUC against PR-AUC, both tests ------------------------------------------------------------------
+## Points: species-pooled means (`t1`, method "pooled"). Bars: 68% intervals from the joint mixed model (`m68`, method
+## "mixed", level 0.68) of each model's difference from the mean of all models in the panel, placed around the model's
+## pooled mean: the species and corpus variation every model shares is removed and every model, default TabPFN
+## included, gets an interval of the same kind (Russell 2026-11-26, option 2). Both tables must be on the same species.
+fig_results <- function(t1, m68) {
+  t1 <- t1[t1$term == "level", ]; m68 <- m68[m68$term == "level", ]
+  k <- c("regime", "metric", "model")
+  d <- merge(t1[, c(k, "n_species", "mean")], m68[, c(k, "n_species", "cen_lo", "cen_hi")], by = k,
+             suffixes = c("", "_mixed"))
+  stopifnot(nrow(d) > 0, all(d$n_species == d$n_species_mixed))
+  d$lo <- d$mean + d$cen_lo
+  d$hi <- d$mean + d$cen_hi
+  a <- d[d$metric == "roc_auc", c("regime", "model", "mean", "lo", "hi")]
+  b <- d[d$metric == "pr_auc", c("regime", "model", "mean", "lo", "hi")]
+  w <- merge(a, b, by = c("regime", "model"), suffixes = c("_roc", "_pr"))
+  w$group <- factor(ifelse(w$model == "default", "Default TabPFN",
+                    ifelse(w$model %in% CLASSICAL, "Classical model",
+                    ifelse(w$model %in% c("deepsdm", "masksdm"), "Deep-learning SDM", "Finetuned TabPFN"))),
+                    levels = c("Default TabPFN", "Finetuned TabPFN", "Classical model", "Deep-learning SDM"))
+  n <- tapply(d$n_species, d$regime, max)
+  lab <- c(survey = sprintf("(A) Survey test, %d species", n[["survey"]]),
+           block = sprintf("(B) Block cross-validation (50 km), %d species", n[["block"]]))
+  w$panel <- factor(lab[w$regime], levels = lab)
+  w$short <- c(SHORT, deepsdm = "DeepSDM", masksdm = "MaskSDM")[w$model]
+  ## ggrepel only avoids the points of its own layer: add unlabelled points along every error bar so the labels keep
+  ## clear of the bars too (Russell 2026-11-26)
+  along <- function(r, n = 15) rbind(
+    data.frame(mean_roc = seq(r$lo_roc, r$hi_roc, length.out = n), mean_pr = r$mean_pr),
+    data.frame(mean_roc = r$mean_roc, mean_pr = seq(r$lo_pr, r$hi_pr, length.out = n)))
+  bars <- do.call(rbind, lapply(seq_len(nrow(w)), \(i) cbind(along(w[i, ]), panel = w$panel[i], group = w$group[i],
+                                                               short = "")))
+  lab_df <- rbind(w[, c("mean_roc", "mean_pr", "panel", "group", "short")], bars)
+  ggplot2::ggplot(w, ggplot2::aes(mean_roc, mean_pr, colour = group, shape = group)) +
+    ggplot2::geom_errorbar(ggplot2::aes(ymin = lo_pr, ymax = hi_pr), width = 0, linewidth = 0.6, na.rm = TRUE) +
+    ggplot2::geom_errorbar(ggplot2::aes(xmin = lo_roc, xmax = hi_roc), width = 0, linewidth = 0.6,
+                           orientation = "y", na.rm = TRUE) +
     ggplot2::geom_point(size = 1.9) +
-    .repel(ggplot2::aes(label = short), size = T7, show.legend = FALSE, min.segment.length = 0.2, box.padding = 0.4) +
-    ggplot2::facet_wrap(~ panel, nrow = 1) +
-    ggplot2::scale_colour_manual(values = c("Finetuned TabPFN" = "#C2185B", "Classical model" = "#455A64"),
-                                 name = "Model type") +
-    ggplot2::labs(x = "Difference from default TabPFN in ROC-AUC (68% interval)",
-                  y = "Difference from default TabPFN in PR-AUC (68% interval)") +
+    .repel(data = lab_df, ggplot2::aes(label = short), size = T7, show.legend = FALSE, min.segment.length = 0.2,
+           box.padding = 0.4, point.padding = 0.1) +
+    ggplot2::facet_wrap(~ panel, nrow = 1, scales = "free") +
+    ggplot2::scale_colour_manual(values = c("Default TabPFN" = "#000000", "Finetuned TabPFN" = "#C2185B",
+                                            "Classical model" = "#455A64", "Deep-learning SDM" = "#00897B"),
+                                 name = "Model type", drop = TRUE) +
+    ggplot2::scale_shape_manual(values = c("Default TabPFN" = 15, "Finetuned TabPFN" = 16, "Classical model" = 16,
+                                           "Deep-learning SDM" = 17), name = "Model type", drop = TRUE) +
+    ggplot2::labs(x = "ROC-AUC, mean over species (bars: 68% interval relative to the mean of the models shown)",
+                  y = "PR-AUC, mean over species") +
     .theme()
 }
 

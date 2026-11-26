@@ -44,14 +44,32 @@ table1_scores <- function(scores, metrics = c("roc_auc", "pr_auc", "calibration_
 #' Table 1: species-pooled means and paired differences from default TabPFN per regime x metric (compare_models,
 #' method "pooled", species bootstrap; Russell 2026-11-17/23). Only the survey tests (as-is and block CV); the
 #' hold-outs are a separate analysis. 68% intervals of the differences are the figure's bars.
+## `method = "mixed"`, `level = 0.68` gives Figure 3's bars: the joint mixed model's paired differences from default
+## TabPFN (species and corpus intercepts cancel), drawn around the species-pooled means (Russell 2026-11-26).
 table1_joint <- function(scores, nsim = 1000L, ncpus = 1L, metrics = c("roc_auc", "pr_auc"),
-                         regimes = c("survey", "block")) {
+                         regimes = c("survey", "block"), models = TABLE1_MODELS, optional = "maxnet",
+                         method = "pooled", level = 0.95) {
   out <- list()
   for (rg in regimes) for (mt in metrics) {
-    g <- .slice(scores, rg, mt, TABLE1_MODELS)[, c("corpus", "species", "model", "value")]
+    g <- .slice(scores, rg, mt, models)[, c("corpus", "species", "model", "value")]
     if (length(unique(g$model)) < 2 || !"default" %in% g$model) next
-    r <- as.data.frame(unclass(tabpfnsdm::compare_models(g, reference = "default", optional = "maxnet", nsim = nsim,
-                                                         method = "pooled")))
+    cmp <- tabpfnsdm::compare_models(g, reference = "default", optional = optional, nsim = nsim,
+                                     method = method, level = level, ncpus = ncpus)
+    r <- as.data.frame(unclass(cmp))
+    if (method == "mixed") {
+      ## each model relative to the mean of all models in the comparison (Russell 2026-11-26, option 2): the shared
+      ## species and corpus intercepts cancel and every model, default included, gets an interval of the same kind.
+      ## cen_lo / cen_hi are offsets from the point estimate, to be added to a model's pooled mean.
+      B <- attr(cmp, "boot")
+      ms <- unique(r$model[r$term == "level"])
+      Bc <- B[, ms, drop = FALSE] - rowMeans(B[, ms, drop = FALSE])
+      fe <- r$mean[match(ms, r$model)]; est <- fe - mean(fe)
+      a <- (1 - level) / 2
+      off_lo <- stats::setNames(apply(Bc, 2, stats::quantile, a, na.rm = TRUE) - est, ms)
+      off_hi <- stats::setNames(apply(Bc, 2, stats::quantile, 1 - a, na.rm = TRUE) - est, ms)
+      r$cen_lo <- ifelse(r$term == "level", off_lo[r$model], NA_real_)
+      r$cen_hi <- ifelse(r$term == "level", off_hi[r$model], NA_real_)
+    }
     r$regime <- rg; r$metric <- mt; r$reference <- "default"
     out[[length(out) + 1L]] <- r
   }
@@ -334,3 +352,47 @@ write_numbers <- function(parts, path) {
   if (anyDuplicated(x$id)) stop("duplicate number ids: ", paste(unique(x$id[duplicated(x$id)]), collapse = ", "))
   write_csv_atomic(x, path)
 }
+
+## ---- Rank-based tests (as Valavi et al. 2022, Ecol. Monogr.) ------------------------------------------------------
+## Friedman's aligned-rank test over the complete species of one regime and metric (each species a block), then
+## pairwise post-hoc z tests on mean aligned ranks (García et al. 2010), p-values Holm-adjusted (Valavi et al. used
+## Shaffer's refinement of Holm; Holm is never less conservative). Also each model's mean rank across species
+## (1 = best; ties averaged), Valavi et al.'s Figure 7. Russell 2026-11-26.
+#' @return list(omnibus, pairs, ranks), one row per regime x metric (x pair / x model).
+rank_tests <- function(scores, models = TABLE1_MODELS, metrics = c("roc_auc", "pr_auc"), regimes = c("survey", "block")) {
+  om <- list(); pr <- list(); rk <- list()
+  for (rg in regimes) for (mt in metrics) {
+    g <- .slice(scores, rg, mt, models)[, c("corpus", "species", "model", "value")]
+    if (length(unique(g$model)) < 3) next
+    g <- tabpfnsdm::complete_species(g)
+    g$cs <- paste(g$corpus, g$species, sep = "\r")
+    w <- stats::reshape(g[, c("cs", "model", "value")], idvar = "cs", timevar = "model", direction = "wide")
+    names(w) <- sub("^value[.]", "", names(w))
+    ms <- intersect(models, names(w)); X <- as.matrix(w[, ms, drop = FALSE])
+    X <- X[stats::complete.cases(X), , drop = FALSE]
+    n <- nrow(X); k <- ncol(X)
+    A <- X - rowMeans(X)                                   # aligned observations
+    R <- matrix(rank(-A), n, k, dimnames = dimnames(X))     # rank 1 = largest aligned value (best)
+    Rj <- colSums(R); Ri <- rowSums(R); kn <- k * n
+    T <- (k - 1) * (sum(Rj^2) - (k * n^2 / 4) * (kn + 1)^2) /
+      ((kn * (kn + 1) * (2 * kn + 1) / 6) - sum(Ri^2) / k)
+    om[[length(om) + 1]] <- data.frame(regime = rg, metric = mt, n_species = n, n_models = k, statistic = T,
+                                       df = k - 1, p = stats::pchisq(T, k - 1, lower.tail = FALSE))
+    mr <- Rj / n; se <- sqrt(k * (n + 1) / 6)
+    pp <- utils::combn(ms, 2, simplify = FALSE)
+    z <- vapply(pp, \(p) (mr[[p[2]]] - mr[[p[1]]]) / se, 0)   # positive: first model ranks better
+    pv <- 2 * stats::pnorm(-abs(z))
+    pr[[length(pr) + 1]] <- data.frame(regime = rg, metric = mt, a = vapply(pp, `[`, "", 1), b = vapply(pp, `[`, "", 2),
+                                       mean_aligned_rank_a = mr[vapply(pp, `[`, "", 1)],
+                                       mean_aligned_rank_b = mr[vapply(pp, `[`, "", 2)],
+                                       z = z, p = pv, p_holm = stats::p.adjust(pv, "holm"), row.names = NULL)
+    sr <- t(apply(-X, 1, rank))                             # per-species ranks, 1 = best
+    rk[[length(rk) + 1]] <- data.frame(regime = rg, metric = mt, model = ms, n_species = n,
+                                       mean_rank = colMeans(sr), share_top1 = colMeans(sr <= 1),
+                                       share_top3 = colMeans(sr <= 3), row.names = NULL)
+  }
+  list(omnibus = do.call(rbind, om), pairs = do.call(rbind, pr), ranks = do.call(rbind, rk))
+}
+
+DEEP_FIG_MODELS <- c("default", "per_dataset", "all_datasets", "blk_all_datasets", "loo", "blk_loo", "rf", "maxnet",
+                     "gam", "mlp", "deepsdm", "masksdm")

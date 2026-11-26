@@ -221,7 +221,7 @@ def auroc_by_species(sp, y, p):
 def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--model", required=True, choices=["deepsdm", "masksdm"])
-    ap.add_argument("--regime", required=True, choices=["asis", "block"])
+    ap.add_argument("--regime", required=True, choices=["asis", "block", "holdout_random", "holdout_spatial"])
     ap.add_argument("--seed", type=int, default=32639)
     ap.add_argument("--export", default="C:/Users/dinnage/classical_stage/deep15/export")
     ap.add_argument("--runs", default="C:/Users/dinnage/classical_stage/deep15/runs")
@@ -242,6 +242,16 @@ def main(argv=None):
     ap.add_argument("--arch", default="", help="JSON dict of network size overrides (tests only)")
     ap.add_argument("--batch-size", type=int, default=0)
     ap.add_argument("--warmup", type=int, default=-1)
+    ## 2026-11-26 diagnostics of the deep SDMs' gap (notes/2026-11-26_deep_sdm_audit.md); all off by default:
+    ##   --max-pos N    keep at most N presence rows per species (seeded draw), as SAGE caps presences at 1,000;
+    ##   --eval-every N select (and count early-stopping patience) every N training steps instead of every pass
+    ##                  over the cells; each window draws a fresh permutation of the cells;
+    ##   --dense        SAGE-style loss: every species is scored on every training cell of its own corpus, with
+    ##                  the cells where it is not recorded as negatives (other species' records and background act
+    ##                  as target-group negatives); presences weighted n_neg / n_pos over those dense pairs.
+    ap.add_argument("--max-pos", type=int, default=0)
+    ap.add_argument("--eval-every", type=int, default=0)
+    ap.add_argument("--dense", action="store_true")
     a = ap.parse_args(argv)
     corpora = a.corpora.split(",")
     run = os.path.join(a.runs, f"{a.model}_{a.regime}_s{a.seed}{a.tag}")
@@ -269,6 +279,20 @@ def main(argv=None):
     Xtr, Xte, L, tel, sp_rows, info, feat_names = load_export(a.export, a.regime, corpora)
     n_feat = len(feat_names)
     n_sp = len(sp_rows)
+    if a.max_pos:
+        rng = np.random.default_rng(a.seed)
+        pos = np.nonzero(L[:, LAB_Y] == 1)[0]
+        pos = pos[rng.permutation(len(pos))]
+        pos = pos[np.argsort(L[pos, LAB_SPECIES], kind="stable")]       # shuffled within species
+        sp_p = L[pos, LAB_SPECIES]
+        first = np.searchsorted(sp_p, sp_p)                              # rank of each presence within its species
+        drop = pos[(np.arange(len(pos)) - first) >= a.max_pos]
+        L = np.delete(L, drop, axis=0)
+        npos_new = np.bincount(L[L[:, LAB_Y] == 1, LAB_SPECIES], minlength=n_sp)
+        for i, r in enumerate(sp_rows):
+            r["n_pos"] = int(npos_new[i])
+        log(f"--max-pos {a.max_pos}: dropped {len(drop):,} presence rows; species capped "
+            f"{int((np.bincount(sp_p, minlength=n_sp) > a.max_pos).sum())}")
     log(f"model={a.model} regime={a.regime} seed={a.seed} corpora={len(corpora)} species={n_sp} "
         f"cells={Xtr.shape[0]:,} sites={Xte.shape[0]:,} train_pairs={L.shape[0]:,} "
         f"test_pairs={sum(t.shape[0] for t in tel):,} load={time.time() - t0:.0f}s")
@@ -291,6 +315,21 @@ def main(argv=None):
     log(f"cells with >=1 label: {len(has_lab):,} of {Xtr.shape[0]:,}; positive weight n_neg/n_pos: "
         f"median {np.median(wpos):.2f}, max {wpos.max():.1f}; species with 0 positives {int((n_pos == 0).sum())}")
 
+    if a.dense:
+        ## corpus of every cell and every species; dense negatives per species = its corpus's labelled cells that
+        ## are not its presences
+        cell_corp = np.zeros(Xtr.shape[0], dtype=np.int64); sp_corp = np.zeros(n_sp, dtype=np.int64)
+        for k, inf in enumerate(info):
+            cell_corp[inf["cell_off"]:inf["cell_off"] + inf["n_cells"]] = k
+            sp_corp[inf["sp_off"]:inf["sp_off"] + inf["n_sp"]] = k
+        ncell_k = np.bincount(cell_corp[has_lab], minlength=len(info)).astype(np.float64)
+        pos_pairs = L[L[:, LAB_Y] == 1]
+        key = np.unique(pos_pairs[:, LAB_SPECIES] * Xtr.shape[0] + pos_pairs[:, LAB_CELL])   # distinct presence cells
+        npos_cells = np.bincount(key // Xtr.shape[0], minlength=n_sp).astype(np.float64)
+        wdense = np.where(npos_cells > 0, (ncell_k[sp_corp] - npos_cells) / np.maximum(npos_cells, 1), 1.0)
+        g_cell_corp = torch.from_numpy(cell_corp).to(dev); g_sp_corp = torch.from_numpy(sp_corp).to(dev)
+        g_wd = torch.from_numpy(wdense.astype(np.float32)).to(dev)
+        log(f"--dense: species x own-corpus cells; positive weight median {np.median(wdense):.1f}, max {wdense.max():.0f}")
     gX = torch.from_numpy(Xtr).to(dev)
     g_off = torch.from_numpy(off).to(dev)
     g_sp = torch.from_numpy(L[:, LAB_SPECIES].astype(np.int32)).to(dev)
@@ -374,6 +413,8 @@ def main(argv=None):
         nb = len(perm) // B
         if a.max_steps_per_epoch:
             nb = min(nb, a.max_steps_per_epoch)
+        if a.eval_every:
+            nb = min(nb, a.eval_every)
         tot = torch.zeros((), device=dev); npairs = 0
         for bi in range(nb):
             c = perm[bi * B:(bi + 1) * B]
@@ -399,8 +440,16 @@ def main(argv=None):
                         if os.path.exists(f):
                             os.remove(f)
                     raise SystemExit(3)
-            lg =(h[rows] * net.head.weight[spi]).sum(1) + net.head.bias[spi]
-            loss = (w * F.binary_cross_entropy_with_logits(lg, y, reduction="none")).mean()
+            if a.dense:
+                lg_all = h @ net.head.weight.T + net.head.bias                       # [cells, species]
+                M = g_cell_corp[c][:, None] == g_sp_corp[None, :]                   # own-corpus pairs only
+                Y = torch.zeros_like(lg_all); yp = y > 0
+                Y[rows[yp], spi[yp]] = 1.0
+                W = torch.where(Y > 0, g_wd[None, :].expand_as(Y), torch.ones_like(Y))
+                loss = (W * F.binary_cross_entropy_with_logits(lg_all, Y, reduction="none"))[M].mean()
+            else:
+                lg = (h[rows] * net.head.weight[spi]).sum(1) + net.head.bias[spi]
+                loss = (w * F.binary_cross_entropy_with_logits(lg, y, reduction="none")).mean()
             opt.zero_grad(set_to_none=True); loss.backward(); opt.step(); step += 1
             tot += loss.detach(); npairs += len(idx)
             if bi == 0 and ep == ep0 and not torch.isfinite(loss):
@@ -446,7 +495,8 @@ def main(argv=None):
         p = predict_pairs(T) if T.shape[0] else np.empty(0, dtype=np.float32)
         atomic_bytes(p.astype("<f4").tobytes(), os.path.join(run, f"preds_{inf['corpus']}.f32"))
     done = dict(model=a.model, regime=a.regime, seed=a.seed, attempt=a.attempt, best_epoch=int(ck["epoch"]), best_sel_auroc=float(ck["metric"]),
-                epochs_run=len(hist), wall_secs=time.time() - t0, corpora=corpora, device=a.device, arch=arch)
+                epochs_run=len(hist), wall_secs=time.time() - t0, corpora=corpora, device=a.device, arch=arch,
+                max_pos=a.max_pos, eval_every=a.eval_every, dense=a.dense)
     atomic_bytes(json.dumps(done, indent=1).encode(), os.path.join(run, "done.json"))
     log(f"DONE {json.dumps(done)}")
     logf.close()

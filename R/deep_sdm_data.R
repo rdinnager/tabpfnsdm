@@ -13,7 +13,10 @@
 #' * `regime = "survey"`: every training row trains and every survey site tests; `"block"`: a
 #'   species trains on its block-CV fold's training rows and is tested on the fold's sites
 #'   ([block_cv_folds()]`$chosen`, the fold the paper scores); a species with no fold keeps all
-#'   its training rows and has no test pairs.
+#'   its training rows and has no test pairs. `"holdout_random"` / `"holdout_spatial"`: the
+#'   presence-background hold-outs of [holdout_splits()] (seeded on the species name, as the other
+#'   models are scored): a species trains on its kept rows and is tested on its held-out presence
+#'   and background rows; a species without a split keeps all its rows and has no test pairs.
 #'
 #' Every corpus must carry the same predictors; that shared feature set is the deep SDMs'
 #' structural limit (TabPFN needs none).
@@ -26,7 +29,7 @@
 #' @param corpora A list of corpora, each a named list of species as from [read_benchmark()]
 #'   (`train`, `test`, `train_xy`, `test_xy`, `source`); names of the outer list, or each
 #'   species' `source`, give the corpus names. With `read`: a character vector of corpus names.
-#' @param regime `"survey"` or `"block"`.
+#' @param regime `"survey"`, `"block"`, `"holdout_random"` or `"holdout_spatial"`.
 #' @param validation Validation species, never used for training-time model selection: a data
 #'   frame with columns `corpus` and `species`, or a character vector of `"corpus/species"`.
 #'   Every one must be a species of the corpora given (an error otherwise).
@@ -50,8 +53,8 @@
 #' ## one corpus at a time
 #' d2 <- deep_sdm_data("toy", read = function(k) sim$species)
 #' identical(d, d2)
-deep_sdm_data <- function(corpora, regime = c("survey", "block"), validation = NULL, predictors = NULL,
-                          read = NULL) {
+deep_sdm_data <- function(corpora, regime = c("survey", "block", "holdout_random", "holdout_spatial"),
+                          validation = NULL, predictors = NULL, read = NULL) {
   regime <- match.arg(regime)
   if (!length(corpora)) stop("No corpora given.", call. = FALSE)
   if (is.null(read)) {
@@ -90,6 +93,15 @@ deep_sdm_data <- function(corpora, regime = c("survey", "block"), validation = N
         f <- if (is.null(s$train_xy) || is.null(s$test_xy)) NULL else
           block_cv_folds(s$train_xy, s$test_xy, s$train$occ, s$test$occ, species = SP[i])$chosen
         if (!is.null(f)) { ri <- f$train; ti <- f$test } else ti <- integer(0)
+      } else if (startsWith(regime, "holdout_")) {
+        ## the presence-background hold-outs the other models are scored on (holdout_splits(), seeded on the
+        ## species name as in analysis/R/scoring.R regime_split()): train on the kept rows, test on the held-out
+        ## presence and background rows; a species without a split keeps all its rows and has no test pairs
+        kind <- sub("^holdout_", "", regime)
+        h <- if (kind == "spatial" && is.null(s$train_xy)) NULL else
+          holdout_splits(s$train, s$train_xy, kind, species = SP[i])
+        te <- tr
+        if (!is.null(h)) { ri <- h$train; ti <- h$test } else ti <- integer(0)
       }
       ytr <- .as_occ01(tr$occ[ri]); yte <- .as_occ01(te$occ[ti])
       trl[[i]] <- list(x = .deep_cols(tr, ri, predictors), y = ytr)
@@ -214,11 +226,12 @@ print.deep_sdm_data <- function(x, ...) {
 #' identical data.
 #'
 #' @param dir Export root (holding `asis/` and `block/`).
-#' @param regime `"asis"` (the survey test) or `"block"`.
+#' @param regime `"asis"` (the survey test), `"block"`, `"holdout_random"` or `"holdout_spatial"`.
 #' @param corpora Corpus names; default every corpus under `dir/regime`.
 #' @return A `deep_sdm_data` object (`regime` is `"survey"` for `"asis"`).
 #' @export
-read_deep_export <- function(dir, regime = c("asis", "block"), corpora = NULL) {
+read_deep_export <- function(dir, regime = c("asis", "block", "holdout_random", "holdout_spatial"),
+                             corpora = NULL) {
   regime <- match.arg(regime)
   root <- file.path(dir, regime)
   corpora <- corpora %||% sort(list.dirs(root, full.names = FALSE, recursive = FALSE))
@@ -255,5 +268,5 @@ read_deep_export <- function(dir, regime = c("asis", "block"), corpora = NULL) {
                           n_cells = nrow(X), site_off = site_off, n_sites = nrow(XT)))
     sp_off <- sp_off + nrow(S); cell_off <- cell_off + nrow(X); site_off <- site_off + nrow(XT)
   }
-  .deep_assemble(parts, predictors, if (regime == "asis") "survey" else "block")
+  .deep_assemble(parts, predictors, if (regime == "asis") "survey" else regime)
 }

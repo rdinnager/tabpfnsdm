@@ -101,7 +101,7 @@ deep_fit_scores <- function(cfg, data_file, model, seed) {
   s <- deep_settings(cfg)
   regime <- sub("^data_(.*)[.]rds$", "\\1", basename(data_file))
   run_dir <- file.path(deep_dir(cfg), sprintf("%s_%s_s%d", model, regime, seed))
-  done <- file.path(run_dir, "runs", sprintf("%s_%s_s%d", model, if (regime == "block") "block" else "asis", seed), "done.json")
+  done <- file.path(run_dir, "runs", sprintf("%s_%s_s%d", model, if (regime == "survey") "asis" else regime, seed), "done.json")
   if (!file.exists(done) && !s$reduced)
     guard_slow(cfg, sprintf("%s fit, regime %s, seed %d (1-2 h on a GPU); or put the finished run directory at %s",
                             model, regime, seed, run_dir))

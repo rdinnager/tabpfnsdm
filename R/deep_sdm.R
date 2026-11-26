@@ -64,7 +64,7 @@ fit_deep_sdm <- function(data, model = c("deepsdm", "masksdm"), seed = 32639L, r
   both <- tapply(T[sel, "y"], T[sel, "species"], \(y) length(unique(y)) == 2)
   if (!any(both))
     stop("No non-validation species has test pairs with both classes: nothing to select epochs on.", call. = FALSE)
-  regime <- if (identical(data$regime, "block")) "block" else "asis"
+  regime <- .deep_regime_dir(data$regime)
   run_dir <- run_dir %||% tempfile(paste0(model, "_s", seed, "_"))
   dir.create(run_dir, recursive = TRUE, showWarnings = FALSE)
   export <- file.path(run_dir, "export")
@@ -80,6 +80,9 @@ fit_deep_sdm <- function(data, model = c("deepsdm", "masksdm"), seed = 32639L, r
                 threads = if (!is.null(threads)) as.integer(threads))
   .read_deep_run(run, data, model, seed, regime)
 }
+
+## The export / run directory name of a regime: "asis" for the survey test (the revision's name), else the regime.
+.deep_regime_dir <- function(regime) if (identical(regime, "survey")) "asis" else regime
 
 ## Import the package's Python module tabpfnsdm.deep_sdm (needs numpy, pandas and torch, not tabpfn).
 .deep_py <- function() {
@@ -111,7 +114,7 @@ fit_deep_sdm <- function(data, model = c("deepsdm", "masksdm"), seed = 32639L, r
   structure(list(preds = preds, history = utils::read.csv(file.path(run, "history.csv")),
                  best_epoch = as.integer(done$best_epoch), best_sel_auroc = as.numeric(done$best_sel_auroc),
                  attempt = as.integer(done$attempt), model = model, seed = seed,
-                 regime = if (regime == "block") "block" else "survey", run_dir = run),
+                 regime = if (regime == "asis") "survey" else regime, run_dir = run),
             class = "deep_sdm_fit")
 }
 
@@ -146,7 +149,7 @@ print.deep_sdm_fit <- function(x, ...) {
 #' @seealso [read_deep_export()]
 #' @export
 write_deep_export <- function(data, dir) {
-  regime <- if (identical(data$regime, "block")) "block" else "asis"
+  regime <- .deep_regime_dir(data$regime)
   root <- file.path(dir, regime)
   dir.create(root, recursive = TRUE, showWarnings = FALSE)
   wb <- function(v, path, int = FALSE) {
@@ -202,7 +205,7 @@ score_deep_sdm <- function(data, fit, model = NULL) {
   model <- model %||% if (inherits(fit, "deep_sdm_fit")) fit$model else "deep"
   T <- data$test_lab
   if (length(p) != nrow(T)) stop("Predictions do not match data$test_lab.", call. = FALSE)
-  regime <- if (identical(data$regime, "block")) "block" else "survey"
+  regime <- data$regime
   by_sp <- split(seq_len(nrow(T)), T[, "species"])
   out <- lapply(names(by_sp), function(k) {
     i <- by_sp[[k]]; s <- data$species[as.integer(k), ]

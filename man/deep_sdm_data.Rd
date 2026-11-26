@@ -6,7 +6,7 @@
 \usage{
 deep_sdm_data(
   corpora,
-  regime = c("survey", "block"),
+  regime = c("survey", "block", "holdout_random", "holdout_spatial"),
   validation = NULL,
   predictors = NULL,
   read = NULL
@@ -17,7 +17,7 @@ deep_sdm_data(
 (\code{train}, \code{test}, \code{train_xy}, \code{test_xy}, \code{source}); names of the outer list, or each
 species' \code{source}, give the corpus names. With \code{read}: a character vector of corpus names.}
 
-\item{regime}{\code{"survey"} or \code{"block"}.}
+\item{regime}{\code{"survey"}, \code{"block"}, \code{"holdout_random"} or \code{"holdout_spatial"}.}
 
 \item{validation}{Validation species, never used for training-time model selection: a data
 frame with columns \code{corpus} and \code{species}, or a character vector of \code{"corpus/species"}.

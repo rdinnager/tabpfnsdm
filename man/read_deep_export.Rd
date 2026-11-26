@@ -4,12 +4,16 @@
 \alias{read_deep_export}
 \title{Read the revision's binary export of the deep-SDM training table}
 \usage{
-read_deep_export(dir, regime = c("asis", "block"), corpora = NULL)
+read_deep_export(
+  dir,
+  regime = c("asis", "block", "holdout_random", "holdout_spatial"),
+  corpora = NULL
+)
 }
 \arguments{
 \item{dir}{Export root (holding \verb{asis/} and \verb{block/}).}
 
-\item{regime}{\code{"asis"} (the survey test) or \code{"block"}.}
+\item{regime}{\code{"asis"} (the survey test), \code{"block"}, \code{"holdout_random"} or \code{"holdout_spatial"}.}
 
 \item{corpora}{Corpus names; default every corpus under \code{dir/regime}.}
 }

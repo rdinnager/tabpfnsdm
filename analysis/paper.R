@@ -58,6 +58,24 @@ analyses <- list(
   tar_target(table1_files, c(write_csv_atomic(table1, P("table1.csv")),
                              { f <- P("table1.md"); t <- paste0(f, ".tmp"); writeLines(table1_markdown(table1), t, useBytes = TRUE)
                                file.rename(t, f); f }), format = "file"),
+  ## Figure 3's bars: the joint mixed model's paired 68% intervals (Russell 2026-11-26)
+  tar_target(table1_m68, table1_joint(scores, nsim = NSIM, ncpus = NCPU, method = "mixed", level = 0.68)),
+  tar_target(table1_m68_file, write_csv_atomic(table1_m68, P("table1_mixed68.csv")), format = "file"),
+  ## deep SDMs beside default, finetuned TabPFN and RF on the species they were scored on (Supplement figure, Results)
+  tar_target(deep_t1, table1_joint(scores, nsim = NSIM, ncpus = NCPU, models = DEEP_FIG_MODELS, optional = NULL)),
+  tar_target(deep_m68, table1_joint(scores, nsim = NSIM, ncpus = NCPU, models = DEEP_FIG_MODELS, optional = NULL,
+                                    method = "mixed", level = 0.68)),
+  tar_target(deep_t1_files, c(write_csv_atomic(deep_t1, P("deep_comparison.csv")),
+                              write_csv_atomic(deep_m68, P("deep_comparison_mixed68.csv"))), format = "file"),
+  ## rank-based tests (Friedman aligned ranks, post hoc; Valavi et al. 2022)
+  tar_target(ranks_main, rank_tests(scores)),
+  tar_target(ranks_deep, rank_tests(scores, DEEP_FIG_MODELS)),
+  tar_target(ranks_files, c(write_csv_atomic(ranks_main$omnibus, P("ranks_friedman.csv")),
+                            write_csv_atomic(ranks_main$pairs, P("ranks_posthoc.csv")),
+                            write_csv_atomic(ranks_main$ranks, P("ranks_mean.csv")),
+                            write_csv_atomic(ranks_deep$omnibus, P("ranks_deep_friedman.csv")),
+                            write_csv_atomic(ranks_deep$pairs, P("ranks_deep_posthoc.csv")),
+                            write_csv_atomic(ranks_deep$ranks, P("ranks_deep_mean.csv"))), format = "file"),
   tar_target(s21, table_s21(scores)),
   tar_target(s21_file, write_csv_atomic(s21, P("tableS21_dataset_means.csv")), format = "file"),
   tar_target(species_tab, species_table(scores, measures)),
@@ -114,7 +132,8 @@ analyses <- list(
 )
 
 figures <- list(
-  tar_target(fig_results_files, save_figure(fig_results(table1), P("fig_results"), 18, 9.8), format = "file"),
+  tar_target(fig_results_files, save_figure(fig_results(table1, table1_m68), P("fig_results"), 18, 9.8), format = "file"),
+  tar_target(fig_deep_files, save_figure(fig_results(deep_t1, deep_m68), P("figS_deep_sdm"), 18, 9.8), format = "file"),
   tar_target(fig_holdout_files, unlist(lapply(c("roc_auc", "pr_auc"), \(m) save_figure(
     if (is.null(holdout$means)) placeholder("hold-out scores") else fig_holdout(holdout$means, m),
     P(paste0("fig_holdout_vs_survey_", m)), 18, 9))), format = "file"),
