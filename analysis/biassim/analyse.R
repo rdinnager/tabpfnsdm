@@ -201,7 +201,7 @@ cat("\ntables:", AN, "\nfigures:", FIG, "\n")
 ## ---- main-text Figure 6 (the bias simulation), as drawn for the paper by manuscript/R/fig_effort_mechanism.R of the
 ## private repo (2026-11-27), from the tables above: (A) change in survey ROC-AUC by finetune and arm, (B) slope of the
 ## prediction on the dataset's own bias surface, (C) the per-dataset gain against bias strength. Arm D is boxed.
-if (requireNamespace("patchwork", quietly = TRUE) && exists("slope_tab") && exists("dose")) {
+if (requireNamespace("patchwork", quietly = TRUE) && exists("slope_tab")) {   # panel C needs the dose arms
   library(patchwork)
   ARM6 <- c(A = "One region,\nits own bias\nin each dataset", B = "One region,\nthe same bias\nin every dataset",
             C = "One region,\nno bias", D = "Separate regions,\neach with its\nown real bias", E = "Separate regions,\nno bias")
@@ -222,7 +222,7 @@ if (requireNamespace("patchwork", quietly = TRUE) && exists("slope_tab") && exis
     geom_col(width = 0.6) + facet_wrap(~ arm6, nrow = 1) + box + scale_fill_manual(values = COL6, guide = "none") +
     labs(x = "How far predictions follow the dataset's own bias surface, survey outcome held fixed\n(SD of logit prediction per SD of the surface; in the no-bias arms, the surface the dataset would have had)",
          y = NULL) + th
-  sC <- ggplot(dose, aes(strength, mean)) + geom_hline(yintercept = 0, linetype = 2, linewidth = 0.3) +
+  sC <- if (!exists("dose")) plot_spacer() else ggplot(dose, aes(strength, mean)) + geom_hline(yintercept = 0, linetype = 2, linewidth = 0.3) +
     geom_line(colour = "grey55", linewidth = 0.4) + geom_errorbar(aes(ymin = lo, ymax = hi), width = 0, linewidth = 0.5, colour = COL6[["own"]]) +
     geom_point(size = 1.6, colour = COL6[["own"]]) +
     labs(x = "Strength of the sampling bias (0 = none)",
