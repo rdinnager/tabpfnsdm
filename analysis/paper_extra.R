@@ -52,6 +52,19 @@ list(
   tar_target(rf_file, note_or(rf_tuning_summary(scores), P("rf_tuning_summary.csv"), "tuned random forest scores"), format = "file"),
   tar_target(elith_file, note_or(elith_regions(scores), P("elith_by_region.csv"), "Elith et al. finetuned scores"), format = "file"),
   tar_target(counts_file, note_or(dataset_counts(chunk_index$file, split), P("dataset_counts.csv"), "chunk files"), format = "file"),
+  ## Results 3.5 ("the leave-one-out finetunes halved the ratio on the 3,361 species of datasets they never saw"): the
+  ## effort-to-truth comparison of the leave-one-out finetune and default TabPFN on the finetuning species of the
+  ## dataset each leave-one-out model never saw (site predictions from the corpus project's loo_all step)
+  tar_target(loo_site_index, file_index(sort(c(
+    list.files(out_path(cfg, "corpus_loo_all", "sites"), pattern = "[.]rds$", full.names = TRUE),
+    list.files(out_path(cfg, "corpus", "sites"), pattern = "__default[.]rds$", full.names = TRUE)))), cue = tar_cue("always")),
+  tar_target(loo_effort, { if (!nrow(loo_site_index) || is.null(loo_all)) return(NULL)
+    s <- read_site_preds(loo_site_index$file)
+    s <- s[paste(s$corpus, s$species) %in% paste(loo_all$corpus, loo_all$species), ]
+    if (!any(s$model == "loo")) return(NULL)
+    effort_analysis(s, site_effort_from_chunks(chunk_index$file), loo_all) }),
+  tar_target(loo_effort_file, note_or(loo_effort$comparison, P("effort_dependence_loo_all.csv"),
+                                      "leave-one-out site predictions on all species"), format = "file"),
   tar_target(maps, { chunk_index
     sage <- cfg$paths$sage_eval_locations
     sp <- if (length(sage) && file.exists(sage) && requireNamespace("rhdf5", quietly = TRUE)) {

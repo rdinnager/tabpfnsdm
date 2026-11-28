@@ -33,6 +33,7 @@ Suggests:
     dials,
     disdat,
     dplyr,
+    knitr,
     lme4,
     MASS,
     maxnet,
@@ -44,6 +45,7 @@ Suggests:
     recipes,
     rhdf5,
     rhdf5filters,
+    rmarkdown,
     rsample,
     sf,
     testthat (>= 3.0.0),
@@ -52,3 +54,4 @@ Suggests:
     workflows,
     yardstick
 Config/testthat/edition: 3
+VignetteBuilder: knitr
