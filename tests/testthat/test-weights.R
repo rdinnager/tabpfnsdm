@@ -1,0 +1,31 @@
+test_that("the weights registry lists the all-datasets model, marked unavailable while the URL is a placeholder", {
+  w <- finetuned_weights()
+  expect_true("all_datasets" %in% w$name)
+  expect_false(w$available[w$name == "all_datasets"])
+  expect_identical(w$base_checkpoint[w$name == "all_datasets"], "v3_default")
+})
+
+test_that("download_finetuned_weights uses a local path, then the environment variable, else stops", {
+  f <- withr::local_tempfile(fileext = ".pt")
+  writeLines("x", f)
+  expect_identical(download_finetuned_weights(path = f), normalizePath(f, winslash = "/"))
+  expect_error(download_finetuned_weights(path = file.path(tempdir(), "none.pt")), "No weights file")
+  withr::local_options(tabpfnsdm.weights_dir = withr::local_tempdir())
+  withr::local_envvar(TABPFNSDM_WEIGHTS_ALL_DATASETS = f)
+  expect_identical(download_finetuned_weights(), normalizePath(f, winslash = "/"))
+  withr::local_envvar(TABPFNSDM_WEIGHTS_ALL_DATASETS = "")
+  expect_error(download_finetuned_weights(), "placeholder")
+  expect_error(download_finetuned_weights("nope"), "Unknown finetuned weights")
+})
+
+test_that("a download goes to a temporary file and is renamed only when complete", {
+  src <- withr::local_tempfile(fileext = ".pt")
+  writeLines("weights", src)
+  withr::local_options(tabpfnsdm.weights_dir = withr::local_tempdir())
+  withr::local_envvar(TABPFNSDM_WEIGHTS_ALL_DATASETS = "")
+  got <- download_finetuned_weights(url = paste0("file:///", normalizePath(src, winslash = "/")))
+  expect_true(file.exists(got))
+  expect_false(file.exists(paste0(got, ".part")))
+  expect_identical(readLines(got), "weights")
+  expect_true(finetuned_weights()$cached[finetuned_weights()$name == "all_datasets"])
+})
