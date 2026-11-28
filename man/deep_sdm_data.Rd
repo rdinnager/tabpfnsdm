@@ -54,7 +54,10 @@ target-group background repeats cells across species), and so are the survey sit
 \item \code{regime = "survey"}: every training row trains and every survey site tests; \code{"block"}: a
 species trains on its block-CV fold's training rows and is tested on the fold's sites
 (\code{\link[=block_cv_folds]{block_cv_folds()}}\verb{$chosen}, the fold the paper scores); a species with no fold keeps all
-its training rows and has no test pairs.
+its training rows and has no test pairs. \code{"holdout_random"} / \code{"holdout_spatial"}: the
+presence-background hold-outs of \code{\link[=holdout_splits]{holdout_splits()}} (seeded on the species name, as the other
+models are scored): a species trains on its kept rows and is tested on its held-out presence
+and background rows; a species without a split keeps all its rows and has no test pairs.
 }
 
 Every corpus must carry the same predictors; that shared feature set is the deep SDMs'

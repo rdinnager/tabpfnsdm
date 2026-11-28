@@ -7,8 +7,8 @@
 effort_slopes(sites)
 }
 \arguments{
-\item{sites}{One row per site, species and model: \code{corpus}, \code{species}, \code{model}, \code{y} (0/1
-survey label), \code{p} (prediction) and \code{effort}.}
+\item{sites}{One row per site, species and model: \code{species}, \code{model}, \code{p} (prediction),
+\code{effort}, optionally \code{y} (0/1 survey label) and \code{corpus} (default \code{"all"}).}
 }
 \value{
 One row per species and model.
@@ -20,4 +20,17 @@ site's survey label and on \code{log1p(effort)}:
 well-recorded sites over what the survey warrants; \code{rel = b_effort / b_truth} puts it relative
 to the model's response to the true outcome; \code{b_effort_sd} scales it by the SD of the logits.
 Predictions are clamped to \verb{[1e-4, 1 - 1e-4]}.
+}
+\details{
+\strong{Without survey labels} (no \code{y} column, or \code{y} all missing) the regression is label-free,
+\code{logit(p) ~ log1p(effort)}, at any set of locations: \code{b_effort} is then how steeply predictions
+rise with recording effort, and \code{b_truth} and \code{rel} are \code{NA}. Comparing two models' label-free
+slopes at the same locations shows which one follows recording effort less (a flatter slope),
+but on its own the slope also carries any real association between suitability and effort.
+}
+\examples{
+set.seed(1)
+s <- data.frame(species = "a", model = rep(c("m1", "m2"), each = 50), effort = rep(rpois(50, 20), 2))
+s$p <- plogis(c(0.05, 0.01)[match(s$model, c("m1", "m2"))] * s$effort + rnorm(100, sd = 0.3))
+effort_slopes(s)   # label-free: m2 follows effort less
 }

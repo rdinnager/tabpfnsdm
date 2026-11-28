@@ -265,6 +265,8 @@ if IN_COLAB:
 # * `tabpfn_sdm()` is default TabPFN as a parsnip model, for tidymodels workflows.
 # * `finetune_tabpfn_sdm()` finetunes TabPFN on your own set of species (it needs a GPU and takes hours).
 # * The notebook `tabpfn_sdm_enmtools.ipynb` runs TabPFN through ENMTools.
+# * The notebook `tabpfn_sdm_in_practice.ipynb` shows, on real GBIF data, how to choose between default TabPFN and the
+#   all-datasets finetune with and without survey species.
 #
 # The TabPFN weights carry Prior Labs' non-commercial licence. This package does not redistribute the base weights; the
 # paper's finetuned weights are a modified TabPFN-3 model under the same licence (non-commercial only, outputs

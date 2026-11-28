@@ -158,12 +158,25 @@ site_effort <- function(record_xy, site_xy, counts = NULL, cell_deg = 0.05, half
 #' to the model's response to the true outcome; `b_effort_sd` scales it by the SD of the logits.
 #' Predictions are clamped to `[1e-4, 1 - 1e-4]`.
 #'
-#' @param sites One row per site, species and model: `corpus`, `species`, `model`, `y` (0/1
-#'   survey label), `p` (prediction) and `effort`.
+#' **Without survey labels** (no `y` column, or `y` all missing) the regression is label-free,
+#' `logit(p) ~ log1p(effort)`, at any set of locations: `b_effort` is then how steeply predictions
+#' rise with recording effort, and `b_truth` and `rel` are `NA`. Comparing two models' label-free
+#' slopes at the same locations shows which one follows recording effort less (a flatter slope),
+#' but on its own the slope also carries any real association between suitability and effort.
+#'
+#' @param sites One row per site, species and model: `species`, `model`, `p` (prediction),
+#'   `effort`, optionally `y` (0/1 survey label) and `corpus` (default `"all"`).
 #' @return One row per species and model.
 #' @export
+#' @examples
+#' set.seed(1)
+#' s <- data.frame(species = "a", model = rep(c("m1", "m2"), each = 50), effort = rep(rpois(50, 20), 2))
+#' s$p <- plogis(c(0.05, 0.01)[match(s$model, c("m1", "m2"))] * s$effort + rnorm(100, sd = 0.3))
+#' effort_slopes(s)   # label-free: m2 follows effort less
 effort_slopes <- function(sites) {
   d <- as.data.frame(sites)
+  if (is.null(d$corpus)) d$corpus <- "all"
+  if (is.null(d$y) || all(is.na(d$y))) return(.effort_slopes_labelfree(d))
   d <- d[is.finite(d$p) & is.finite(d$effort) & !is.na(d$y), , drop = FALSE]
   d$lp <- stats::qlogis(pmin(pmax(d$p, 1e-4), 1 - 1e-4))
   d$le <- log1p(d$effort)
@@ -179,6 +192,26 @@ effort_slopes <- function(sites) {
   }))
   out <- out[is.finite(out$b_effort), , drop = FALSE]
   out$rel <- out$b_effort / out$b_truth
+  out$b_effort_sd <- out$b_effort / out$sd_logit
+  rownames(out) <- NULL
+  out
+}
+
+#' effort_slopes() without labels: logit(p) ~ log1p(effort)
+#' @noRd
+.effort_slopes_labelfree <- function(d) {
+  d <- d[is.finite(d$p) & is.finite(d$effort), , drop = FALSE]
+  d$lp <- stats::qlogis(pmin(pmax(d$p, 1e-4), 1 - 1e-4))
+  d$le <- log1p(d$effort)
+  g <- split(seq_len(nrow(d)), list(d$model, d$corpus, d$species), drop = TRUE)
+  out <- do.call(rbind, lapply(g, function(i) {
+    x <- d[i, ]
+    b <- if (nrow(x) > 2 && stats::sd(x$le) > 0) unname(stats::coef(stats::lm(lp ~ le, data = x))["le"]) else NA_real_
+    data.frame(model = x$model[1], corpus = x$corpus[1], species = x$species[1], n = nrow(x),
+               b_truth = NA_real_, b_effort = b, sd_logit = stats::sd(x$lp))
+  }))
+  out <- out[is.finite(out$b_effort), , drop = FALSE]
+  out$rel <- NA_real_
   out$b_effort_sd <- out$b_effort / out$sd_logit
   rownames(out) <- NULL
   out

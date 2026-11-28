@@ -56,3 +56,6 @@ __pycache__/
 
 # testthat snapshots of failing tests
 tests/testthat/_problems/
+
+# download cache of the in-practice tutorial (GBIF, CHELSA, predictions)
+tabpfnsdm-practice-cache/
