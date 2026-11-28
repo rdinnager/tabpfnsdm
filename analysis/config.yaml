@@ -39,6 +39,7 @@ finetunes:
   survey_sources: [abmi, ausplots, czech, fithian, glc2023, naamp, neon, nwca, sebms, snapshot_usa,
                    swiss, taiwan, uk, wcbs, wet_tropics, disdat, sage]
   reptile_only: true
+  holdout: spatial           # the hold-out finetunes ho_* (Section 3.4, S12): trained on spatial presence-background hold-outs
 
 # The corpus project's cross-dataset steps (analysis/corpus.R): the species split, the finetunes (trained on the
 # "finetune" species only), and R1.4 tuned RF and M5 unbalanced TabPFN, all scored on the set-aside species.
@@ -50,6 +51,10 @@ corpus:
   rf_tuned: false            # R1.4: tune RF per dataset on 20 finetuning species, 27 settings
   rf_n_select: 20
   unbalanced: false          # M5: TabPFN on the full, unbalanced training table
+  cross: false               # S20: every other dataset's per-dataset finetune on each corpus (GPU)
+  loo_all: false             # S22/S16: the leave-one-out finetune on all finetuning species of its dataset (GPU)
+  rf_species: false          # S15: RF tuned per species on its own spatial hold-out (CPU, 27 fits per species)
+  score_holdout_finetunes: false  # Section 3.4 / S12: score the hold-out finetunes ho_* (GPU; needs finetunes: holdout:)
   scored_roles: [validation] # which split roles every finetuned / tuned / unbalanced comparison is made on
   finetune:                  # the rerun's recipe (hpc/jobs/e7-*.sh)
     total: 2258              # tasks per epoch shared equally across sources (all-datasets, leave-one-out)
@@ -112,3 +117,18 @@ reptiles:
   train_finetune: false                # train the reptile-only finetune here (GPU); otherwise its weights file must exist
   finetune: {}                         # arguments for tabpfnsdm::finetune_tabpfn_sdm() (default: the paper's recipe)
   reference_corpus: ~                  # optional: the revision's e2/reptile_corpus.rds (TABPFNSDM_REPTILE_REFERENCE)
+
+# The regional sampling-bias simulation (analysis/biassim.R; Supplement S25, Figure 6): 6 datasets per arm, 200
+# finetuning and 60 test species each, 20-epoch finetunes of 1,200 tasks. Reads CHELSA (TABPFNSDM_CHELSA_DIR,
+# TABPFNSDM_LAND_MASK) and the simulation project's effort window pool.
+biassim:
+  toy: false
+
+# Inside the finetuned model (analysis/xai.R; Results 3.5, Figures 7 and 8, Supplement S23, vote-broadening tests):
+# vote maps, effort probe, loss-change allocation and the 2 x 2 finetunes are GPU steps; python: the interpreter
+# with tabpfn (default RETICULATE_PYTHON).
+xai:
+  toy: false
+  donors: [wet_tropics, nwca, czech, uk]
+  map_corpus: uk
+  map_species: 4T4PL

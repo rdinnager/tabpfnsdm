@@ -30,6 +30,7 @@ finetunes:
   survey_sources: [abmi, ausplots, czech, fithian, glc2023, naamp, neon, nwca, sebms, snapshot_usa,
                    swiss, taiwan, uk, wcbs, wet_tropics, disdat, sage]
   reptile_only: true
+  holdout: spatial           # the hold-out finetunes ho_* (Section 3.4, S12): trained on spatial presence-background hold-outs
 
 corpus:
   toy: true                  # slow steps run at toy size on CPU, unguarded
@@ -38,6 +39,10 @@ corpus:
   rf_tuned: true
   rf_n_select: 2
   unbalanced: true
+  cross: true
+  loo_all: true
+  rf_species: true
+  score_holdout_finetunes: true
   scored_roles: [validation, finetune]   # toy only: 2 set-aside species per dataset are too few for the paper's mixed models
   finetune:
     total: 8
@@ -85,3 +90,6 @@ reptiles:
   n_finetune: 10
   classical: true
   train_finetune: false
+
+biassim:
+  toy: true                  # synthetic landscape, 2 datasets, arms A, C and D, one-epoch finetunes on CPU

@@ -16,3 +16,12 @@ simulation:
 paper:
   script: paper.R
   store: _targets/paper
+biassim:
+  script: biassim.R
+  store: _targets/biassim
+xai:
+  script: xai.R
+  store: _targets/xai
+paper_extra:
+  script: paper_extra.R
+  store: _targets/paper_extra

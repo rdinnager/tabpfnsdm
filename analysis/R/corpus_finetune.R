@@ -136,3 +136,69 @@ rf_tuned_species_list <- function(species, corpus, tuned, seed = 32639L) {
   })
   do.call(rbind, out)
 }
+
+## ---- Steps the v16 rerun ran as stand-alone Vulcan jobs (hpc/jobs/v16/ft-cross.R, ft-loo-all.R, rf-species.R in the
+## private repo), ported here so the corpus project produces them (2026-11-28).
+
+#' Supplement S20 (transfer between datasets): every OTHER dataset's per-dataset finetune scored on this corpus's
+#' set-aside species, survey and block tests. Model labels keep the source, "per_dataset_<source>", so the cross
+#' matrix can be built; the corpus's own per-dataset finetune is the diagonal (from `finetuned`).
+cross_species_list <- function(species, corpus, manifest, device, regimes = c("survey", "block")) {
+  mm <- manifest[manifest$kind == "per_dataset" & !manifest$block_cv & manifest$holdout %in% c("", NA) &
+                   manifest$sources != corpus, ]
+  if (!nrow(mm) || !length(species)) return(NULL)
+  miss <- mm$weights[!file.exists(mm$weights)]
+  if (length(miss)) stop("missing finetuned weights: ", paste(basename(miss), collapse = ", "))
+  do.call(rbind, lapply(seq_len(nrow(mm)), \(i) tabpfn_species_list(species, corpus, regimes = regimes, device = device,
+                                                                     model = mm$model[i], weights = mm$weights[i])))
+}
+
+#' Results 3.1 / Supplement S22 and S16 ("on the 3,747 finetuning species of the datasets withheld from it"): the
+#' leave-one-out finetune loo_<corpus> never saw any species of `corpus`, so it is also scored on the corpus's
+#' finetuning species (the ones not set aside), all four regimes, model "loo".
+loo_all_species_list <- function(species, corpus, manifest, device,
+                                 regimes = c("survey", "block", "holdout_random", "holdout_spatial"), site_dir = NULL) {
+  mm <- manifest[manifest$model == paste0("loo_", corpus) & !manifest$block_cv & manifest$holdout %in% c("", NA), ]
+  if (!nrow(mm) || !length(species)) return(NULL)
+  finetuned_species_list(species, corpus, mm, device, regimes = regimes, site_dir = site_dir)
+}
+
+#' Supplement S15 (Random Forest tuned per species on its own spatial hold-out; survey labels never used):
+#' tabpfnsdm::tune_rf_species() picks one of the 27 settings on the species' spatial presence-background hold-out,
+#' and the chosen setting is fitted and scored on the survey and block tests, model "rf_tuned_species".
+rf_species_list <- function(species, corpus, regimes = c("survey", "block"), seed = 32639L) {
+  out <- lapply(names(species), function(s) {
+    x <- species[[s]]
+    tu <- tabpfnsdm::tune_rf_species(x$train, x$train_xy, s)
+    ch <- if (is.null(tu$chosen)) "none" else tu$chosen$setting
+    sc <- do.call(rbind, lapply(regimes, function(rg) {
+      z <- regime_split(x, s, rg)
+      if (is.null(z)) return(NULL)
+      if (is.null(tu$chosen)) return(data.frame(corpus = corpus, species = s, regime = rg, model = "rf_tuned_species",
+                                                metric = c("roc_auc", "pr_auc", "calibration_slope"), value = NA_real_,
+                                                n_sites = 0L, secs = NA_real_, n_train = nrow(z$train)))
+      t1 <- proc.time()[["elapsed"]]
+      fit <- tabpfnsdm::fit_comparators(z$train, models = "rf", rf_setting = tu$chosen, seed = seed)
+      long_scores(corpus, s, rg, "rf_tuned_species", z$test$occ, predict(fit, z$test)$rf,
+                  secs = proc.time()[["elapsed"]] - t1, n_train = nrow(z$train))
+    }))
+    if (is.null(sc)) return(NULL)
+    sc$chosen <- ch
+    sc
+  })
+  do.call(rbind, out)
+}
+
+#' Section 3.4 / Supplement S12 (finetuning on the hold-out): the hold-out finetunes (config finetunes: holdout:),
+#' ho_per_dataset_<corpus>, ho_all_datasets and ho_loo_<corpus>, scored like the survey finetunes on the set-aside
+#' species, all four regimes; model labels "ho_per_dataset", "ho_all_datasets", "ho_loo". (The v16 rerun scored them
+#' with hpc/jobs/v16/ft-score.R in its hold-out mode.)
+holdout_ft_species_list <- function(species, corpus, manifest, device,
+                                    regimes = c("survey", "block", "holdout_random", "holdout_spatial"), site_dir = NULL) {
+  mm <- manifest[manifest$model %in% paste0("ho_", c(paste0("per_dataset_", corpus), "all_datasets", paste0("loo_", corpus))), ]
+  if (!nrow(mm) || !length(species)) return(NULL)
+  miss <- mm$weights[!file.exists(mm$weights)]
+  if (length(miss)) stop("missing hold-out finetune weights: ", paste(basename(miss), collapse = ", "))
+  do.call(rbind, lapply(seq_len(nrow(mm)), \(i) tabpfn_species_list(species, corpus, regimes = regimes, device = device,
+    model = sub(paste0("_", corpus, "$"), "", mm$model[i]), weights = mm$weights[i], site_dir = site_dir)))
+}

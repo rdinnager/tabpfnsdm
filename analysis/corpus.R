@@ -114,7 +114,49 @@ if (project_mode(cfg, "corpus") == "load") {
       tabpfn_species_list(sp, cp, regimes = intersect(c("survey", "block"), unlist(cfg$run$regimes)),
                           device = cfg$run$tabpfn_device, model = "unbalanced", balanced = FALSE)
     }, pattern = map(all_chunk_list), deployment = "main"),
-    tar_target(scores, rbind(classical, tabpfn_default, finetuned, rf_tuned, unbalanced)),
+    ## ---- Section 3.4 / S12: the hold-out finetunes (ho_*) on the set-aside species, all regimes
+    tar_target(holdout_ft, if (isTRUE(S$score_holdout_finetunes)) {
+      if (isTRUE(S$train_finetunes)) weights else weights_index
+      sp <- readRDS(chunk_list); cp <- sp[[1]]$source
+      sp <- scored_species(sp, cp, species_split, roles_for(cp))
+      if (!length(sp)) return(NULL)
+      slow(paste("scoring the hold-out finetunes on", cp))
+      holdout_ft_species_list(sp, cp, manifest, cfg$run$tabpfn_device, regimes = unlist(cfg$run$regimes),
+                              site_dir = sites_dir(cfg, "corpus"))
+    }, pattern = map(chunk_list), deployment = "main"),
+    ## ---- S20: every other dataset's per-dataset finetune on this corpus's set-aside species (the transfer matrix)
+    tar_target(cross, if (isTRUE(S$cross)) {
+      if (isTRUE(S$train_finetunes)) weights else weights_index
+      sp <- readRDS(chunk_list); cp <- sp[[1]]$source
+      sp <- scored_species(sp, cp, species_split, roles_for(cp))
+      if (!length(sp)) return(NULL)
+      slow(paste("scoring the other datasets' per-dataset finetunes on", cp))
+      cross_species_list(sp, cp, manifest, cfg$run$tabpfn_device)
+    }, pattern = map(chunk_list), deployment = "main"),
+    tar_target(cross_file, write_csv_atomic(cross, out_path(cfg, "corpus", "cross_scores.csv")), format = "file"),
+    ## ---- S22 / S16: the leave-one-out finetune on the finetuning species of the dataset it never saw
+    tar_target(loo_all, if (isTRUE(S$loo_all)) {
+      if (isTRUE(S$train_finetunes)) weights else weights_index
+      sp <- readRDS(chunk_list); cp <- sp[[1]]$source
+      sp <- scored_species(sp, cp, species_split, "finetune")
+      if (!length(sp)) return(NULL)
+      slow(paste("scoring the leave-one-out finetune on all of", cp))
+      loo_all_species_list(sp, cp, manifest, cfg$run$tabpfn_device, regimes = unlist(cfg$run$regimes),
+                           site_dir = sites_dir(cfg, "corpus_loo_all"))
+    }, pattern = map(chunk_list), deployment = "main"),
+    tar_target(loo_all_file, write_csv_atomic(loo_all, out_path(cfg, "corpus", "loo_all_scores.csv")), format = "file"),
+    ## ---- S15: Random Forest tuned per species on its own spatial hold-out, every species (CPU, 27 fits each)
+    tar_target(rf_species, if (isTRUE(S$rf_species)) {
+      sp <- readRDS(chunk_list); cp <- sp[[1]]$source
+      slow(paste("per-species random-forest tuning on", cp), "a many-core CPU node (27 settings per species)")
+      rf_species_list(sp, cp, regimes = intersect(c("survey", "block"), unlist(cfg$run$regimes)))
+    }, pattern = map(chunk_list)),
+    tar_target(rf_species_file, write_csv_atomic(
+      if (is.null(rf_species)) data.frame(corpus = character(), species = character(), chosen = character())
+      else unique(rf_species[, c("corpus", "species", "chosen")]),
+      out_path(cfg, "corpus", "rf_species_settings.csv")), format = "file"),
+    tar_target(scores, rbind(classical, tabpfn_default, finetuned, holdout_ft, rf_tuned, unbalanced,
+                             if (!is.null(rf_species)) rf_species[, setdiff(names(rf_species), "chosen")])),
     tar_target(scores_file, write_csv_atomic(scores, out_path(cfg, "corpus", "scores.csv")), format = "file")
   )),
   ## M3: the multi-species deep SDMs on all corpora jointly (slow; see R/deep_sdm.R)
