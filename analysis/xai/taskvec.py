@@ -60,6 +60,11 @@ def base_scale(sd, prefix, logn):
 
 def main(wdir, default_ckpt, out):
     os.makedirs(out, exist_ok=True)
+    if not os.path.exists(default_ckpt):   # a checkpoint name such as "v3_default": the package resolves it
+        sys.path.insert(0, os.environ.get("TABPFNSDM_REPO_PYTHON", os.path.join(
+            os.path.dirname(os.path.abspath(__file__)), "..", "..", "python")))
+        from tabpfnsdm.variants import resolve_checkpoint
+        default_ckpt = resolve_checkpoint(default_ckpt)
     d0 = torch.load(default_ckpt, map_location="cpu", weights_only=False)["state_dict"]
     files = sorted(f for f in os.listdir(wdir) if f.endswith(".pt"))
     names = [f[:-3] for f in files]

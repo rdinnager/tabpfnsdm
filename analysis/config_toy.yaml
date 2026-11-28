@@ -93,3 +93,8 @@ reptiles:
 
 biassim:
   toy: true                  # synthetic landscape, 2 datasets, arms A, C and D, one-epoch finetunes on CPU
+
+xai:
+  toy: true                  # CPU; the toy corpora
+  corpora: [toyA, toyB]
+  donors: [toyA, toyB]

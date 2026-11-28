@@ -70,6 +70,6 @@ list(
     sp <- if (length(sage) && file.exists(sage) && requireNamespace("rhdf5", quietly = TRUE)) {
       ev <- rhdf5::h5read(sage, "predictor_data"); data.frame(lon = ev[1, ], lat = ev[2, ]) } else NULL
     fig_benchmark_maps(chunk_index$file, sp) }),
-  tar_target(map_files, c(save_fig(maps$global, P("fig_benchmark_map"), 18.3, 18.8),
+  tar_target(map_files, c(save_fig(maps$global, P("fig_benchmark_map"), 18.3, if (inherits(maps$global, "patchwork")) 18.8 else 10),
                           save_fig(maps$by_dataset, P("figS_benchmark_map_by_dataset"), 18.3, 26.7)), format = "file")
 )

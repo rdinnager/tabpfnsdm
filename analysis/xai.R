@@ -55,7 +55,7 @@ cells$weights <- file.path(xai_out, "pa", "weights", paste0(cells$cell, "_", gsu
 
 list(
   tar_target(scripts, list.files("xai", pattern = "[.](R|py)$", full.names = TRUE), format = "file"),
-  tar_target(corpora, if (length(X$corpora)) intersect(unlist(X$corpora), paired) else
+  tar_target(corpora, if (length(X$corpora)) unlist(X$corpora) else
     intersect(paired, unique(utils::read.csv(file.path(corpus_out, "species_split.csv"))$corpus))),
   ## ---- per corpus: tasks, effort grids, site tables (CPU)
   tar_target(tasks, { scripts; run_xai("export_tasks.R", c(corpora, 1L)); corpora }, pattern = map(corpora)),

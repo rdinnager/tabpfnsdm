@@ -115,7 +115,8 @@ SP.to_csv(os.path.join(OUT, "community_species.csv"), index=False)
 CM.to_csv(os.path.join(OUT, "community_corpus.csv"), index=False)
 MO = ["rf", "default", "per_dataset", "loo", "all_datasets"]
 print("\n== Species level (full predictions), medians over species")
-print(SP[SP.model.isin(MO)].groupby("model")[["roc_auc", "pr_auc", "cal_slope", "r_target_group", "b_target_group", "r_reptile"]]
+print(SP[SP.model.isin(MO)].groupby("model")[[c for c in ["roc_auc", "pr_auc", "cal_slope", "r_target_group", "b_target_group",
+                                                           "r_reptile"] if c in SP.columns]]   # r_reptile: only with the reptile records
       .median().reindex(MO).round(3).to_string())
 w = SP[SP.model.isin(MO)].pivot_table(index=["corpus", "species"], columns="model",
                                       values=["roc_auc", "pr_auc", "cal_slope", "r_target_group", "b_target_group", "prev"])
