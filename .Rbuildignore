@@ -13,3 +13,4 @@ __pycache__
 ^\.gitignore$
 ^nul$
 ^\.github$
+^release$

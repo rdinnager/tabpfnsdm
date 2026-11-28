@@ -10,12 +10,14 @@ finetuned_weights()
 A data frame with one row per named set of weights.
 }
 \description{
-Lists the finetuned weights this package knows by name, with where each is downloaded from
-and whether a copy is already in the local cache.
+Lists the finetuned weights this package knows by name: the Hugging Face repo and file each is
+downloaded from, and whether a copy is already in this package's cache.
 }
 \details{
-The release location is not final: while the URL is a placeholder, \code{available} is \code{FALSE}
-and \code{\link[=download_finetuned_weights]{download_finetuned_weights()}} needs a local file (\verb{path =}).
+The weights are a modified (finetuned) TabPFN-3 model and carry the TabPFN-3 licence: use for
+non-commercial purposes only, and outputs too. The Hugging Face repo is gated: accept its licence
+on the model page, then give a Hugging Face token (\code{HF_TOKEN}). While the repo name is a
+placeholder, \code{available} is \code{FALSE} and \code{\link[=download_finetuned_weights]{download_finetuned_weights()}} needs a local file.
 }
 \examples{
 finetuned_weights()

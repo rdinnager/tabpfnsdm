@@ -59,6 +59,11 @@ if IN_COLAB:
 
     # The key comes from Colab Secrets and is never printed.
     os.environ["TABPFN_TOKEN"] = userdata.get("TABPFN_TOKEN")
+    # Optional: a Hugging Face token, for the paper's finetuned weights (a gated repo; see below).
+    try:
+        os.environ["HF_TOKEN"] = userdata.get("HF_TOKEN")
+    except Exception:
+        pass
     subprocess.run([sys.executable, "-m", "pip", "install", "-q", "tabpfn>=8.3,<9"], check=True)
     # R runs inside this Python process (rpy2), so reticulate can use this same Python.
     os.environ["RETICULATE_PYTHON"] = sys.executable
@@ -178,11 +183,14 @@ if IN_COLAB:
 # model_path <- tabpfnsdm::native_weights(w)
 # ```
 #
-# > **PLACEHOLDER: the release location is not decided yet.** The finetuned weights will be released on Hugging Face
-# > or Zenodo, pending a check of the TabPFN-3 weight licence (they are a derivative of the TabPFN-3 weights and carry
-# > the same non-commercial licence). Until then `download_finetuned_weights("all_datasets")` stops with a message.
-# > With a local copy, use `download_finetuned_weights(path = "<file>.pt")` or set the environment variable
-# > `TABPFNSDM_WEIGHTS_ALL_DATASETS`. Without weights, the cell below prints a message and skips.
+# > **Licence.** The finetuned weights are a modified (finetuned) TabPFN-3 model, released under the TabPFN-3 licence:
+# > **non-commercial use only**, and the predictions you make with them are for non-commercial use too. They are not an
+# > official Prior Labs model and are not endorsed by Prior Labs. Built with PriorLabs-TabPFN.
+# >
+# > The weights come from a **gated Hugging Face model repo**: accept its licence on the model page and set a Hugging
+# > Face token as `HF_TOKEN`. **PLACEHOLDER: the repo does not exist yet**, so `download_finetuned_weights("all_datasets")`
+# > stops with a message for now. With a local copy, use `download_finetuned_weights(path = "<file>.ckpt")` or set the
+# > environment variable `TABPFNSDM_WEIGHTS_ALL_DATASETS`. Without weights, the cell below prints a message and skips.
 #
 # **Do not use ENMTools' own registry of finetuned models for this.** `tabpfn_list_models()` lists two finetuned
 # checkpoints (`sdm-finetuned-nonspatial`, `sdm-finetuned-spatial`) whose download URLs are placeholders; they refer to
@@ -230,4 +238,6 @@ if IN_COLAB:
 # terra::plot(suit, xlab = "Longitude", ylab = "Latitude", plg = list(title = "Suitability\n(default TabPFN-3)"))
 
 # %% [markdown]
-# The TabPFN weights carry Prior Labs' non-commercial licence; neither package redistributes them.
+# The TabPFN weights carry Prior Labs' non-commercial licence: neither package redistributes the base weights, and the
+# paper's finetuned weights are a modified TabPFN-3 model under the same licence (non-commercial only, outputs
+# included), not an official Prior Labs model. Built with PriorLabs-TabPFN.

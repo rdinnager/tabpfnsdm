@@ -61,6 +61,11 @@ if IN_COLAB:
 
     # The key comes from Colab Secrets and is never printed.
     os.environ["TABPFN_TOKEN"] = userdata.get("TABPFN_TOKEN")
+    # Optional: a Hugging Face token, for the paper's finetuned weights (a gated repo; see below).
+    try:
+        os.environ["HF_TOKEN"] = userdata.get("HF_TOKEN")
+    except Exception:
+        pass
     subprocess.run([sys.executable, "-m", "pip", "install", "-q", "tabpfn>=8.3,<9"], check=True)
     # R runs inside this Python process (rpy2), so reticulate can use this same Python.
     os.environ["RETICULATE_PYTHON"] = sys.executable
@@ -180,11 +185,19 @@ if IN_COLAB:
 # is already cached.
 
 # %% [markdown]
-# > **PLACEHOLDER: the release location is not decided yet.** The finetuned weights will be released on Hugging
-# > Face or Zenodo, pending a check of the TabPFN-3 weight licence (the finetuned weights are a derivative of the
-# > TabPFN-3 weights and carry the same non-commercial licence). Until then the download URL is a placeholder and
-# > `download_finetuned_weights("all_datasets")` stops with a message. If you have a local copy of the file, use it with
-# > `download_finetuned_weights(path = "<file>.pt")`, or set the environment variable
+# > **Licence.** The finetuned weights are a modified (finetuned) TabPFN-3 model, released under the TabPFN-3 licence:
+# > **non-commercial use only**, and the predictions you make with them are for non-commercial use too. They are not an
+# > official Prior Labs model and are not endorsed by Prior Labs. Built with PriorLabs-TabPFN.
+# >
+# > **Where they come from.** The weights are released as a **gated Hugging Face model repo**: open its page, accept
+# > the licence, and make a Hugging Face access token (huggingface.co, Settings, Access Tokens). Set it as the
+# > environment variable `HF_TOKEN` (in Colab: a secret named `HF_TOKEN`, read in the setup cell like `TABPFN_TOKEN`).
+# > `download_finetuned_weights("all_datasets")` then downloads the file `tabpfn-v3-classifier-sdm-all-datasets.ckpt`
+# > with `huggingface_hub` and caches it.
+# >
+# > **PLACEHOLDER: the Hugging Face repo does not exist yet.** Its name in the package is a placeholder
+# > (`HF-OWNER-TBD/TabPFN-3-SDM-all-datasets`), so the download stops with a message for now. With a local copy of the
+# > file, use `download_finetuned_weights(path = "<file>.ckpt")`, or set the environment variable
 # > `TABPFNSDM_WEIGHTS_ALL_DATASETS` to its path. Without weights, the cells below print a message and skip.
 
 # %% language="R"
@@ -197,7 +210,7 @@ if IN_COLAB:
 #                 NULL
 #               })
 # # With a local copy instead:
-# # w <- download_finetuned_weights(path = "path/to/tabpfnsdm_all_datasets.pt")
+# # w <- download_finetuned_weights(path = "path/to/tabpfn-v3-classifier-sdm-all-datasets.ckpt")
 
 # %% language="R"
 # if (is.null(w)) {
@@ -214,10 +227,11 @@ if IN_COLAB:
 # %% [markdown]
 # ### The same weights in the Python `tabpfn` package
 #
-# The weights file holds the network's state only. `native_weights(w)` turns it, once per file, into a checkpoint in
-# TabPFN's own format, which `tabpfn`'s `TabPFNClassifier(model_path = ...)` loads like any released checkpoint, and so
-# does any other package that takes a TabPFN model path (for example ENMTools; see the ENMTools notebook). Give
-# `dest = "tabpfnsdm_all_datasets.ckpt"` to keep a copy; otherwise it is written to a temporary folder for the session.
+# The released file is already a checkpoint in TabPFN's own format, so `tabpfn`'s `TabPFNClassifier(model_path = ...)`
+# loads it like any released checkpoint, and so does any other package that takes a TabPFN model path (for example
+# ENMTools; see the ENMTools notebook). Keep "v3" in the file name: tabpfn reads the model version from the name.
+# `native_weights(w)` returns such a file unchanged, and converts weights you finetuned yourself with
+# `finetune_tabpfn_sdm()` (which hold the network's state only) into that format.
 #
 # The cell below calls `TabPFNClassifier` through reticulate. Note that this is plain TabPFN, with TabPFN's own
 # ensembling over the whole training table, not the balanced ensemble of `fit_tabpfn_sdm()`, so its scores differ from
@@ -225,7 +239,7 @@ if IN_COLAB:
 #
 # ```python
 # from tabpfn import TabPFNClassifier
-# clf = TabPFNClassifier(model_path="tabpfnsdm_all_datasets.ckpt", ignore_pretraining_limits=True)
+# clf = TabPFNClassifier(model_path="tabpfn-v3-classifier-sdm-all-datasets.ckpt", ignore_pretraining_limits=True)
 # clf.fit(X_train, y_train)
 # p = clf.predict_proba(X_test)[:, 1]
 # ```
@@ -252,4 +266,6 @@ if IN_COLAB:
 # * `finetune_tabpfn_sdm()` finetunes TabPFN on your own set of species (it needs a GPU and takes hours).
 # * The notebook `tabpfn_sdm_enmtools.ipynb` runs TabPFN through ENMTools.
 #
-# The TabPFN weights carry Prior Labs' non-commercial licence; this package does not redistribute them.
+# The TabPFN weights carry Prior Labs' non-commercial licence. This package does not redistribute the base weights; the
+# paper's finetuned weights are a modified TabPFN-3 model under the same licence (non-commercial only, outputs
+# included), not an official Prior Labs model. Built with PriorLabs-TabPFN.

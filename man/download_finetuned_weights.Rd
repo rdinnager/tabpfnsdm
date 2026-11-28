@@ -7,7 +7,10 @@
 download_finetuned_weights(
   name = "all_datasets",
   path = NULL,
+  repo = NULL,
+  filename = NULL,
   url = NULL,
+  token = Sys.getenv("HF_TOKEN"),
   sha256 = NULL,
   force = FALSE
 )
@@ -18,7 +21,11 @@ download_finetuned_weights(
 
 \item{path}{Optional path of a local copy, used as is.}
 
-\item{url}{Optional URL overriding the registry.}
+\item{repo, filename}{Optional Hugging Face repo id and file name overriding the registry.}
+
+\item{url}{Optional plain download URL, used instead of Hugging Face.}
+
+\item{token}{Hugging Face token; default the environment variable \code{HF_TOKEN}.}
 
 \item{sha256}{Optional expected SHA-256 of the file (checked when the \code{openssl} package is
 installed).}
@@ -30,27 +37,30 @@ The path of the weights file.
 }
 \description{
 Returns the path of a local copy of a named set of finetuned weights, downloading it on first
-use. The result goes straight to \code{\link[=fit_tabpfn_sdm]{fit_tabpfn_sdm()}} (\verb{weights =}); for tabpfn's own
-\code{TabPFNClassifier(model_path = )}, or for ENMTools' \code{enmtools.tabpfn(model_path = )}, convert it
-first with \code{\link[=native_weights]{native_weights()}}.
+use from its gated Hugging Face repo. The file is a TabPFN-format checkpoint: it goes to
+\code{\link[=fit_tabpfn_sdm]{fit_tabpfn_sdm()}} as \verb{weights =} (or as \verb{checkpoint =}), straight to tabpfn's
+\code{TabPFNClassifier(model_path = )}, and to ENMTools' \code{enmtools.tabpfn(model_path = )}.
 }
 \details{
 The weights are looked for, in order, at: \code{path}, if given; the environment variable named in
-the registry (for \code{"all_datasets"}, \code{TABPFNSDM_WEIGHTS_ALL_DATASETS}); the cache
-(\code{\link[=finetuned_weights_dir]{finetuned_weights_dir()}}); and finally the release URL, from which they are downloaded into
-the cache (temporary file, checked, then renamed, so an interrupted download leaves nothing).
+the registry (for \code{"all_datasets"}, \code{TABPFNSDM_WEIGHTS_ALL_DATASETS}); this package's cache
+(\code{\link[=finetuned_weights_dir]{finetuned_weights_dir()}}); and finally the Hugging Face repo (\code{hf_repo}, \code{hf_filename}), with
+\code{huggingface_hub} in the Python that tabpfn uses, or \code{url} if one is given. A download goes to a
+temporary file that is renamed only when complete.
 
-🔴 The release URL is a placeholder until the release location is decided; until then a
-download stops with a message, and \code{path} (or the environment variable) is the way in.
+🔴 Until the Hugging Face repo exists its name in the registry is a placeholder, and a download
+stops with a message; \code{path} (or the environment variable) is the way in meanwhile.
 
-The finetuned weights are a derivative of the TabPFN-3 weights and carry the Prior Labs licence
-(non-commercial). Using them also needs the base TabPFN-3 checkpoint, which is gated: accept its
-licence and set \code{TABPFN_TOKEN} (see the package README).
+\strong{Licence.} The weights are a modified (finetuned) TabPFN-3 model, released under the TabPFN-3
+licence: non-commercial use only, and the same holds for the predictions made with them. They are
+not an official Prior Labs model. Built with PriorLabs-TabPFN. Accept the licence on the
+Hugging Face model page, then set \code{HF_TOKEN} (or pass \code{token}). Using them also needs the base
+TabPFN-3 checkpoint, which is gated in the same way (\code{TABPFN_TOKEN}; see the README).
 }
 \examples{
 \dontrun{
-w <- download_finetuned_weights("all_datasets")      # once the release URL is set
-w <- download_finetuned_weights(path = "all_datasets.pt")  # a local copy
+w <- download_finetuned_weights("all_datasets")              # once the Hugging Face repo exists
+w <- download_finetuned_weights(path = "tabpfn-v3-classifier-sdm-all-datasets.ckpt")  # local copy
 fit <- fit_tabpfn_sdm(train, weights = w)
 }
 }

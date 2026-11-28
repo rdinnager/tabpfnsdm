@@ -335,7 +335,18 @@ def native_checkpoint(weights, checkpoint=None):
 
     The base architecture is ``checkpoint`` if given, else the base recorded in the file, else
     "v3_default" (what the original runs, which recorded none, were trained from).
+
+    A file that is already a TabPFN-format checkpoint (keys ``state_dict`` and ``config``, as
+    ``tabpfn.model_loading.save_tabpfn_model`` writes, and as the released weights are) is returned
+    as it is when its name carries a TabPFN version (``v3``, ``v2.5``, ...), else copied to a name
+    that does. tabpfn 8.x picks the model version from the FILE NAME and falls back to v2 when the
+    name has none; checked 2026-11-28 that this leaves the predictions unchanged (the inference
+    settings come from the checkpoint) and only lowers the CPU row limit, but the name is kept
+    right so nothing depends on that.
     """
+    import shutil
+
+    import torch
     from tabpfn import TabPFNClassifier
     from tabpfn.model_loading import save_tabpfn_model
 
@@ -343,6 +354,18 @@ def native_checkpoint(weights, checkpoint=None):
     key = (os.path.abspath(weights), st.st_mtime, st.st_size, checkpoint)
     if key in _NATIVE and os.path.exists(_NATIVE[key]):
         return _NATIVE[key]
+    raw = torch.load(weights, map_location="cpu", weights_only=False)
+    if isinstance(raw, dict) and "state_dict" in raw and "config" in raw and "model_state_dict" not in raw:
+        name = os.path.basename(weights)
+        if any(v in name for v in ("v2.5", "v2.6", "v3")):
+            _NATIVE[key] = weights
+            return weights
+        tag = "v2.5" if str(checkpoint or "").startswith("v25") else "v3"
+        path = os.path.join(tempfile.mkdtemp(prefix="tabpfnsdm_"), f"tabpfn-{tag}-classifier-{name}")
+        shutil.copy(weights, path)
+        _NATIVE[key] = path
+        return path
+    del raw
     ck, base = read_weights(weights)
     if checkpoint is not None and base is not None and checkpoint != base:
         raise ValueError(f"{weights} was finetuned from {base!r}, not {checkpoint!r}")
@@ -352,7 +375,8 @@ def native_checkpoint(weights, checkpoint=None):
     shell._initialize_model_variables()
     shell.models_[0].load_state_dict(ck["model_state_dict"])
     d = tempfile.mkdtemp(prefix="tabpfnsdm_")
-    path = os.path.join(d, "finetuned_native.ckpt")
+    tag = "v2.5" if base.startswith("v25") else "v3"   # tabpfn reads the model version from the file name
+    path = os.path.join(d, f"tabpfn-{tag}-classifier-finetuned-native.ckpt")
     save_tabpfn_model(shell, path)
     _NATIVE[key] = path
     return path

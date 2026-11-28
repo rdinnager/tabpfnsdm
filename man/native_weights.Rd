@@ -14,14 +14,18 @@ native_weights(weights, checkpoint = NULL, dest = NULL)
 file (the paper's weights: \code{"v3_default"}).}
 
 \item{dest}{Optional path to copy the native checkpoint to (it is otherwise written to a
-temporary folder that lasts for the R session).}
+temporary folder that lasts for the R session). Its file name should contain \code{v3}.}
 }
 \value{
 The path of the TabPFN-format checkpoint.
 }
 \description{
-Finetuned weights written by this package (and the paper's released weights) hold the
-network's state only. This builds, once per file, a checkpoint in TabPFN's own format, which
-\code{tabpfn}'s \code{TabPFNClassifier(model_path = )} and other packages that take a TabPFN model path
-(for example ENMTools' \code{enmtools.tabpfn(model_path = )}) can load directly.
+Finetuned weights written by \code{\link[=finetune_tabpfn_sdm]{finetune_tabpfn_sdm()}} hold the network's state only. This builds,
+once per file, a checkpoint in TabPFN's own format, which \code{tabpfn}'s
+\code{TabPFNClassifier(model_path = )} and other packages that take a TabPFN model path (for example
+ENMTools' \code{enmtools.tabpfn(model_path = )}) can load directly. A file that is already in that
+format (such as the released weights) is returned as it is, or copied to a name that carries the
+TabPFN version: tabpfn 8.x reads the model version from the file name (a name without one is
+treated as TabPFN-2; checked 2026-11-28 to leave predictions unchanged, but the name is kept
+right).
 }
