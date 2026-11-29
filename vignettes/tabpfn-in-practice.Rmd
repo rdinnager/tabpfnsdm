@@ -24,6 +24,8 @@ suitability predictions you can trust. It compares two models the paper scores:
 * **the all-datasets finetune**: TabPFN-3 finetuned to predict independent presence-absence surveys from
   presence-only records, on the finetuning species of all 17 of the paper's datasets.
 
+MaxNet, fitted through ENMTools on the same data, is shown beside them as a classic point of reference.
+
 The finetune learned to discount how records are biased in the survey programmes it was trained on, and its gain is
 largest there. A new region is not one of those programmes, so you should check whether it helps *you*. How depends
 on what you have:
@@ -33,34 +35,49 @@ on what you have:
 * **Case B, no species has a survey.** Use the all-datasets finetune, and check with a label-free diagnostic how
   strongly each model's predictions follow recording effort.
 
-The example region is southern and central Sweden (11–20° E, 55.3–64.5° N), with five vascular plants. The survey is the
+The example region is southern and central Sweden (11–20° E, 55.3–64.5° N), with six vascular plants. The survey is the
 Swedish National Forest Inventory's presence-absence vegetation data (SLU, published on GBIF under CC0): permanent
 plots where every species on a fixed list is recorded as present or absent. It is not one of the paper's 17 datasets.
-Three species play the surveyed species of Case A; two play species without a survey, and their survey is held back
+Four species play the surveyed species of Case A; two play species without a survey, and their survey is held back
 until a check at the very end.
 
-**What runs where.** Everything except one optional step runs on a CPU. On a workstation CPU the first run took about
-15 minutes: 5 for the downloads (climate, survey and records), 7 to 8 for the recording-effort counts, and 3 for the
-predictions with the paper's 16 ensemble members. Everything downloaded or predicted is cached, so a second run takes
-seconds. The optional per-dataset finetune needs a GPU and is off by default.
+A survey can only tell models apart if the species' occurrence on it varies with the predictors. The six species
+were picked, from 45 on the Inventory's list, as ones whose survey presences and absences a two-variable climate
+model (annual temperature and precipitation, fitted to the survey itself) separates well, with at least 3 % of plots
+occupied, and with both southern species (*Frangula alnus*, *Corylus avellana*, *Pteridium aquilinum*) and northern
+ones (*Betula nana*, *Linnaea borealis*), and the widespread oak fern *Gymnocarpium dryopteris*. No SDM was used
+to pick them, but one candidate was dropped after a look at its records: GBIF's *Empetrum nigrum* records are mostly
+west-coast heath, while its survey presences are in northern forest, probably the two subspecies under one name. For your own region, pick
+species the survey records well: a forest inventory says little about bog or alpine plants, for example.
+
+**What runs where.** Everything except one optional step runs on a CPU; TabPFN uses a GPU if one is visible. On a
+workstation with a GPU the first run took about 35 minutes: about 8 for the downloads (GBIF slows down repeated
+queries), about 16 for the recording-effort counts at 1,300 locations, and about 10 for the TabPFN predictions and
+hold-outs (16 ensemble members) and the MaxNet fits. On a CPU the TabPFN steps take longer. Everything downloaded or
+predicted is cached, so a second run takes seconds. The optional per-dataset finetune needs a GPU and is off by
+default.
 
 The code is not run when this vignette is built: it downloads data from GBIF and CHELSA and needs Python with
 `tabpfn` and the TabPFN-3 weights. To run it while building the vignette, set the environment variable
 `TABPFNSDM_RUN_PRACTICE=true`.
 
 ```{r}
+# ENMTools (for the MaxNet comparison) must load before tabpfnsdm: both register a parsnip model called
+# "tabpfn_sdm", and ENMTools fails to load if the name is already taken.
+if (requireNamespace("ENMTools", quietly = TRUE)) loadNamespace("ENMTools")
 library(tabpfnsdm)
 
 n_members <- 16L          # ensemble members per model; the paper uses 16, 4 runs about four times faster
 max_presences <- 500L     # presence cells per species (a random subset when there are more), to keep CPU time down
 n_background <- 5000L     # background cells for the region
-n_sites <- 300L           # survey plots to score on (Case A) and locations for the label-free check (Case B)
+n_plots <- 1000L          # survey plots to score on (Case A)
+n_sites <- 300L           # background locations for the label-free check (Case B)
 run_gpu <- FALSE          # TRUE runs the optional per-dataset finetune (needs a GPU)
 seed <- 32639L
 
 region <- c(xmin = 11, xmax = 20, ymin = 55.3, ymax = 64.5)
-surveyed   <- c("Pteridium aquilinum", "Anemone nemorosa", "Rubus chamaemorus")  # Case A: these have a survey
-unsurveyed <- c("Linnaea borealis", "Lathyrus linifolius")                       # no survey (held back for a check)
+surveyed   <- c("Betula nana", "Gymnocarpium dryopteris", "Frangula alnus", "Corylus avellana")  # Case A
+unsurveyed <- c("Linnaea borealis", "Pteridium aquilinum")      # no survey (held back for a check)
 species <- c(surveyed, unsurveyed)
 
 # The survey: Swedish National Forest Inventory presence-absence vegetation data on GBIF (the current sample, and the
@@ -119,7 +136,7 @@ env
 ## The survey
 
 The Forest Inventory records every plot as a presence or an absence of each species on its list. Plots from
-2021–2024 are used (one row per plot; a species counts as present if it was found at any visit), and `n_sites` of them
+2021–2024 are used (one row per plot; a species counts as present if it was found at any visit), and `n_plots` of them
 are drawn at random and shared by all species.
 
 ```{r}
@@ -142,7 +159,7 @@ survey_raw$plot <- key(survey_raw$lon, survey_raw$lat)
 survey <- aggregate(occ ~ species + plot + lon + lat, survey_raw, max)
 common <- Reduce(intersect, split(survey$plot, survey$species))   # plots recorded for every species
 set.seed(seed)
-plots <- sample(common, min(n_sites, length(common)))
+plots <- sample(common, min(n_plots, length(common)))
 survey <- survey[survey$plot %in% plots, ]
 survey <- cbind(survey, terra::extract(env, as.matrix(survey[c("lon", "lat")]))[predictors])
 survey <- survey[stats::complete.cases(survey[predictors]), ]
@@ -153,7 +170,9 @@ table(survey$species, ifelse(survey$occ == 1, "present", "absent"))
 
 The training data are what you would have without the survey: GBIF records of each species in the region (from 1981 on,
 with a stated coordinate uncertainty of at most 1 km), with the Forest Inventory's own records left out. To keep the
-download small, at most 400 records are taken from each four-year block. For a real study, take all records with a
+download small, about `n_records` records are sampled, spread over 1° tiles in proportion to where the
+records are (GBIF returns records in index order, so simply taking the first few thousand can leave out whole parts of
+the region). For a real study, take all records with a
 GBIF download (`rgbif::occ_download()`), which also gives the data a DOI to cite.
 
 Records are thinned to one per 30-arc-second cell, cells that hold a survey plot are dropped (the paper's rule: the
@@ -165,12 +184,26 @@ buffered hull around its records; a whole-region background is the simpler, comm
 cell_of <- function(lon, lat) terra::cellFromXY(env, cbind(lon, lat))
 survey_cells <- unique(cell_of(survey$lon, survey$lat))
 
-years <- sprintf("%d,%d", seq(1981, 2021, by = 4), seq(1984, 2024, by = 4))
+# GBIF returns records in its index order, not at random, so the first few hundred can all come from one part of the
+# region. Instead, count the records in each 1-degree tile and take a sample from each tile in proportion to its count.
+n_records <- 3000L
+breaks_x <- seq(region[["xmin"]], region[["xmax"]], by = 1)
+breaks_y <- unique(c(seq(region[["ymin"]], region[["ymax"]], by = 1), region[["ymax"]]))
+tiles <- expand.grid(i = seq_len(length(breaks_x) - 1), j = seq_len(length(breaks_y) - 1))
+tile_query <- function(k, t, limit) {
+  args <- list(taxonKey = k, occurrenceStatus = "PRESENT", hasCoordinate = TRUE, hasGeospatialIssue = FALSE,
+               year = "1981,2024", coordinateUncertaintyInMeters = "0,1000", limit = limit,
+               decimalLongitude = paste(breaks_x[t$i], breaks_x[t$i + 1], sep = ","),
+               decimalLatitude = paste(breaks_y[t$j], breaks_y[t$j + 1], sep = ","))
+  if (limit == 0) do.call(rgbif::occ_search, args)$meta$count else do.call(rgbif::occ_data, args)$data
+}
 records <- cached("records", do.call(rbind, lapply(species, function(s) {
-  do.call(rbind, lapply(years, function(yr) {
-    d <- gbif(taxonKey = taxon_key(s), occurrenceStatus = "PRESENT", hasCoordinate = TRUE, hasGeospatialIssue = FALSE,
-              year = yr, coordinateUncertaintyInMeters = "0,1000", limit = 400)
-    if (nrow(d)) {
+  k <- taxon_key(s)
+  counts <- vapply(seq_len(nrow(tiles)), \(i) tile_query(k, tiles[i, ], 0), numeric(1))
+  take <- round(n_records * counts / sum(counts))
+  do.call(rbind, lapply(which(take > 0), function(i) {
+    d <- tile_query(k, tiles[i, ], take[i])
+    if (!is.null(d) && nrow(d)) {
       d <- d[!d$datasetKey %in% nfi, ]
       data.frame(species = s, lon = d$decimalLongitude, lat = d$decimalLatitude)
     }
@@ -236,6 +269,41 @@ preds <- cached(paste0("preds_", n_members, "_", paste(names(models), collapse =
 table(preds$model, preds$where)
 ```
 
+## A classic method for comparison: MaxNet through ENMTools
+
+To see where TabPFN stands against a standard method, the same presences and the same background points go to
+MaxNet (the R version of MaxEnt), fitted with [ENMTools](https://github.com/danlwarren/ENMTools)'
+`enmtools.maxnet()` at its default settings. ENMTools predicts a suitability raster for the region; the predictions
+at the survey plots and check locations are read off it. If ENMTools is not installed, this comparison is skipped.
+
+ENMTools is installed from GitHub, as in the ENMTools notebook:
+`remotes::install_github("danlwarren/ENMTools@add-tabpfn")`.
+
+```{r}
+has_enmtools <- requireNamespace("ENMTools", quietly = TRUE) &&
+  "enmtools.maxnet" %in% getNamespaceExports("ENMTools")
+to_vect <- function(xy) terra::vect(as.data.frame(xy), geom = c("lon", "lat"), crs = "EPSG:4326")
+fit_maxnet <- function(train, train_xy) {
+  sp <- ENMTools::enmtools.species(species.name = "sp",
+                                   presence.points = to_vect(train_xy[train$occ == 1, ]),
+                                   background.points = to_vect(train_xy[train$occ == 0, ]))
+  m <- ENMTools::enmtools.maxnet(sp, env, bg.source = "points", eval = FALSE)
+  function(xy) terra::extract(m$suitability, as.matrix(xy))[[1]]
+}
+if (has_enmtools) {
+  preds_mx <- cached("preds_maxnet", do.call(rbind, lapply(species, function(s) {
+    pr <- fit_maxnet(training[[s]]$train, training[[s]]$train_xy)
+    sv <- survey[survey$species == s, ]
+    rbind(data.frame(species = s, model = "maxnet", where = "survey", lon = sv$lon, lat = sv$lat, y = sv$occ,
+                     p = pr(sv[c("lon", "lat")])),
+          data.frame(species = s, model = "maxnet", where = "check", lon = check_pts$x, lat = check_pts$y, y = NA,
+                     p = pr(data.frame(lon = check_pts$x, lat = check_pts$y))))
+  })))
+  preds <- rbind(preds, preds_mx)
+} else message("ENMTools with enmtools.maxnet() is not installed, so the MaxNet comparison is skipped.")
+table(preds$model, preds$where)
+```
+
 ## Case A: some species have a survey
 
 Score both models on the surveyed species with the survey labels: ROC-AUC, PR-AUC and the calibration slope (the
@@ -282,20 +350,26 @@ better.
 
 The cell below runs that hold-out here, so you can compare. For each surveyed species it holds out 20 % of the
 presence and background points, either at random or as spatial blocks (`holdout_splits()`, the paper's splits), fits
-each model on the rest, and scores it on the held-out points. Compare which model wins on the hold-outs with which
-wins on the survey.
+each model on the rest, and scores it on the held-out points. MaxNet gets the same hold-outs. Compare which model wins on the hold-outs with
+which wins on the survey.
 
 ```{r}
-holdout <- cached(paste0("holdout_", n_members, "_", paste(names(models), collapse = "_")),
+holdout <- cached(paste0("holdout_", n_members, "_", paste(c(names(models), if (has_enmtools) "maxnet"), collapse = "_")),
   do.call(rbind, lapply(surveyed, function(s) do.call(rbind, lapply(c("random", "spatial"), function(regime) {
     tr <- training[[s]]
     sp <- holdout_splits(tr$train, tr$train_xy, regime = regime, species = s)
-    do.call(rbind, lapply(names(models), function(m) {
+    te <- tr$train[sp$test, ]
+    out <- do.call(rbind, lapply(names(models), function(m) {
       fit <- fit_tabpfn_sdm(tr$train[sp$train, ], weights = models[[m]], n_estimators = n_members, seed = seed)
-      te <- tr$train[sp$test, ]
       data.frame(species = s, model = m, regime = paste0("holdout_", regime),
                  roc_auc = score_sdm(te$occ, predict(fit, te))$.estimate[1])
     }))
+    if (has_enmtools) {
+      pr <- fit_maxnet(tr$train[sp$train, ], tr$train_xy[sp$train, ])
+      out <- rbind(out, data.frame(species = s, model = "maxnet", regime = paste0("holdout_", regime),
+                                   roc_auc = score_sdm(te$occ, pr(tr$train_xy[sp$test, ]))$.estimate[1]))
+    }
+    out
   })))))
 compare <- rbind(holdout, data.frame(species = scores$species, model = scores$model, regime = "survey",
                                      roc_auc = scores$roc_auc))
@@ -312,7 +386,7 @@ aggregate(roc_auc ~ regime + model, rbind(holdout, data.frame(species = scores$s
 If the finetune loses on the hold-outs but not on the survey, that is the pattern the paper reports: the hold-out
 would have steered you away from the model that predicts the survey better.
 
-**How far to trust the choice.** With three species the comparison is noisy, so the rule above asks for the same
+**How far to trust the choice.** With four species the comparison is noisy, so the rule above asks for the same
 direction on most species rather than a higher mean, which one species can swing. ROC-AUC and the calibration slope
 can disagree: a model can rank sites no better and still have relative suitabilities closer to right (a slope nearer
 1). Which matters more depends on the use: ranking for choosing sites to survey, calibration for comparing
@@ -336,7 +410,7 @@ Two rules if you try it:
   training species;
 * it needs a GPU: the recipe runs 40 epochs over all of TabPFN's parameters.
 
-The cell below is skipped unless `run_gpu` is `TRUE`. It leaves one surveyed species out, finetunes on the other two
+The cell below is skipped unless `run_gpu` is `TRUE`. It leaves one surveyed species out, finetunes on the others
 and scores the result on the one left out.
 
 ```{r}
@@ -374,7 +448,7 @@ model, at the same locations for both models: **a flatter slope means the predic
 On its own the slope is not a measure of bias: well-recorded places can really be better habitat. Read it as a
 comparison between models at the same places, not as a number to drive to zero.
 
-The effort counts take one GBIF query per location (a few minutes for 600 locations). They are saved as they come,
+The effort counts take one GBIF query per location (about 15 minutes for 1,300 locations). They are saved as they come,
 so an interrupted run continues where it stopped.
 
 ```{r}
@@ -428,12 +502,13 @@ effort (records of vascular plants in the surrounding 3 × 3 cells), with the fi
 reports. Both panels share the vertical axis.
 
 ```{r}
-model_names <- c(default = "Default TabPFN", all_datasets_finetune = "All-datasets finetune")
+model_names <- c(default = "Default TabPFN", all_datasets_finetune = "All-datasets finetune", maxnet = "MaxNet")
 s1 <- unsurveyed[1]
 d1 <- chk[chk$species == s1, ]
 d1$lp <- qlogis(pmin(pmax(d1$p, 1e-4), 1 - 1e-4))
-op <- par(mfrow = c(1, length(models)), mar = c(4.5, 4.5, 2.5, 1))
-for (m in names(models)) {
+shown <- intersect(names(model_names), unique(d1$model))
+op <- par(mfrow = c(1, length(shown)), mar = c(4.5, 4.5, 2.5, 1))
+for (m in shown) {
   d <- d1[d1$model == m, ]
   lp <- d$lp
   le <- log1p(d$effort)
