@@ -274,11 +274,43 @@ cat("Chosen for the species without a survey:", chosen, "\n")
 ```
 
 **Use the survey, not a presence-background hold-out, to choose.** It is tempting to score both models by holding
-out some of the presence and background points instead. Don't: in the paper (Section 3.5) the finetuned models score
+out some of the presence and background points instead. In the paper (Section 3.5) the finetuned models score
 *worse* than default TabPFN on presence-background hold-outs, even where they predict the surveys better. A hold-out
 rewards a model for reproducing where records are, bias included, and the finetune was trained to discount that
 bias. Only labels that do not share the records' bias, such as an independent survey, can tell you which model is
 better.
+
+The cell below runs that hold-out here, so you can compare. For each surveyed species it holds out 20 % of the
+presence and background points, either at random or as spatial blocks (`holdout_splits()`, the paper's splits), fits
+each model on the rest, and scores it on the held-out points. Compare which model wins on the hold-outs with which
+wins on the survey.
+
+```{r}
+holdout <- cached(paste0("holdout_", n_members, "_", paste(names(models), collapse = "_")),
+  do.call(rbind, lapply(surveyed, function(s) do.call(rbind, lapply(c("random", "spatial"), function(regime) {
+    tr <- training[[s]]
+    sp <- holdout_splits(tr$train, tr$train_xy, regime = regime, species = s)
+    do.call(rbind, lapply(names(models), function(m) {
+      fit <- fit_tabpfn_sdm(tr$train[sp$train, ], weights = models[[m]], n_estimators = n_members, seed = seed)
+      te <- tr$train[sp$test, ]
+      data.frame(species = s, model = m, regime = paste0("holdout_", regime),
+                 roc_auc = score_sdm(te$occ, predict(fit, te))$.estimate[1])
+    }))
+  })))))
+compare <- rbind(holdout, data.frame(species = scores$species, model = scores$model, regime = "survey",
+                                     roc_auc = scores$roc_auc))
+compare <- reshape(compare, idvar = c("species", "regime"), timevar = "model", direction = "wide")
+compare[order(compare$regime, compare$species), ]
+```
+
+```{r}
+# Mean ROC-AUC of each model under each kind of test, over the surveyed species
+aggregate(roc_auc ~ regime + model, rbind(holdout, data.frame(species = scores$species, model = scores$model,
+                                                             regime = "survey", roc_auc = scores$roc_auc)), mean)
+```
+
+If the finetune loses on the hold-outs but not on the survey, that is the pattern the paper reports: the hold-out
+would have steered you away from the model that predicts the survey better.
 
 **How far to trust the choice.** With three species the comparison is noisy, so the rule above asks for the same
 direction on most species rather than a higher mean, which one species can swing. ROC-AUC and the calibration slope
