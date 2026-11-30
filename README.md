@@ -3,7 +3,8 @@
 Species distribution modelling with [TabPFN](https://github.com/PriorLabs/TabPFN), a pretrained tabular foundation
 model, and the code for the paper *A Niche in the Machine*.
 
-> **Status: under construction.** The package and pipeline are being assembled. Nothing here is ready to use yet.
+> **Status: development version.** The package and the paper's pipeline are complete and tested on simulated data;
+> the interface may still change. The paper's finetuned weights and the survey benchmark are released on acceptance.
 
 ## What is here
 
@@ -11,7 +12,7 @@ model, and the code for the paper *A Niche in the Machine*.
 |---|---|
 | `R/` | The R package: default TabPFN for presence-background data (a balanced subsample ensemble), finetuning, classical comparators with matched settings, scoring against presence-absence surveys, and the joint mixed model used to compare models across datasets |
 | `python/` | The Python side: the balanced ensemble, finetuning and scoring, called from R through reticulate or run directly |
-| `notebooks/` | Worked examples as Jupyter notebooks, each runnable in Colab |
+| `notebooks/`, `vignettes/` | Tutorials, as Jupyter notebooks runnable in Colab and as R vignettes: the basics (`tabpfn_sdm_basics`, `vignette("tabpfn-basics")`) and TabPFN through ENMTools (`tabpfn_sdm_enmtools`, `vignette("tabpfn-enmtools")`) |
 | `analysis/` | The pipeline that regenerates every table and figure in the paper, one `targets` project per data source |
 | `hpc/` | Slurm templates for the GPU work |
 | `tests/`, `python/tests/` | Unit tests on small simulated data |
@@ -58,8 +59,9 @@ Windows; run them in separate sessions.
 
 ## Data
 
-The survey benchmark the paper uses is released separately, with its own build code and documentation. The paper's
-results are released on Zenodo, so every table and figure can be rebuilt without a GPU.
+The survey benchmark the paper uses will be released separately, with its own build code and documentation, and the
+paper's results on Zenodo, so that every table and figure can be rebuilt without a GPU; both are released on
+acceptance. `analysis/RESULTS_MAP.md` lists the code behind every result of the paper and its Supplement.
 
 ## Licence
 

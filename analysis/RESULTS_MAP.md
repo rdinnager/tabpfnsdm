@@ -7,18 +7,18 @@ renumbered. "Project" is a `targets` project of `analysis/_targets.yaml`; output
 and normally run on a GPU node; each has a toy twin in `config_toy.yaml`.
 
 Status: ✅ computed by a pipeline target from data · 🟡 code is in this repository but runs as a stand-alone script
-(`analysis/extras/`, see its README) · ⏳ the port is in work elsewhere (not yet in this branch) · ❌ gap.
+(`analysis/extras/`, see its README) · ❌ gap.
 
 ## Main text
 
 | Result | Project → target / file | Status |
 |---|---|---|
 | Benchmark counts (17 datasets, 4,466 species, 719 / 717 test species, survey sites per dataset) | corpus `species_split`; paper_extra `counts_file` (dataset_counts.csv); paper `inputs` | ✅ |
-| Figure 1 (design of the benchmark) | paper `fig_overview_files` (the redrawn "v2" design figure is being ported in the main work tree, uncommitted) | ⏳ |
+| Figure 1 (design of the benchmark) | paper `fig_overview_files` (`fig_overview()`) | ✅ |
 | Figure 2 (presence-only record density and survey sites; SAGE plots) | paper_extra `map_files` (fig_benchmark_map) | ✅ (SAGE panel needs `paths: sage_eval_locations`) |
-| Figure 3 (how TabPFN is pretrained and predicts one species) | paper `fig_schematic_files`; the redrawn two-panel figure (`fig_tabpfn_main`) is in the main work tree, uncommitted | ⏳ |
+| Figure 3 (how TabPFN is pretrained and predicts one species) | paper `fig_schematic_files` (`fig_tabpfn_main()`; the full schematic `figS_tabpfn_schematic` for the Supplement) | ✅ |
 | Default TabPFN = balanced 16-member ensemble; finetuning recipe (40 epochs, 53.2 M weights, 2,135–2,628 tasks per epoch) | package `fit_tabpfn_sdm()`, `finetune_tabpfn_sdm()`; corpus `weights` (slow) and its training histories | ✅ |
-| Table 1 (means with 95% intervals; mean ranks; both tests) and Figure 4 | paper `table1`, `table1_files`, `ranks_files`, `fig_results_files` (the 95% species-intercept mixed model is in the main work tree, uncommitted) | ✅ / ⏳ |
+| Table 1 (means with 95% intervals; mean ranks; both tests) and Figure 4 | paper `table1`, `table1_files`, `ranks_files`, `fig_results_files` (species-pooled means; 95% intervals from the species-intercept mixed model, `table1_joint(method = "mixed", level = 0.95)`) | ✅ |
 | "Ranked first for 57% of species"; z = 19 for the leave-one-out finetune | paper `ranks_main` (ranks_mean.csv, ranks_posthoc.csv) | ✅ |
 | Leave-one-out finetune on the 3,747 finetuning species of the withheld datasets (+0.009) | corpus `loo_all` (slow) → paper_extra `loo_all_file` | ✅ |
 | Per-dataset finetunes on other datasets (−0.034 overall) | corpus `cross` (slow) → paper_extra `cm_summary_file` | ✅ |

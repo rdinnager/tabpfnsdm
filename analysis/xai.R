@@ -1,5 +1,5 @@
 ## Project "xai": what finetuning changes inside TabPFN (Results 3.5; main-text Figures 7 and 8; Supplement S23 with
-## Table S15 and Figures S8-S13 and S21; the vote-broadening tests behind the Discussion, Section S[X]).
+## Table S15 and Figures S8-S13 and S21; the vote-broadening tests behind the Discussion).
 ## Every step is a script in analysis/xai/ (ported 2026-11-28 from the private xai/ folder, which produced the paper's
 ## numbers on Vulcan, 2026-11-17/18 and 2026-11-27/28); each is resumable per species on its own, and runs here as one
 ## target per corpus (or per task). Inputs: the corpus project's output (chunk files, species split, per-site survey
