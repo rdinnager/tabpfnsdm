@@ -54,9 +54,11 @@ An object of class \code{deep_sdm_fit}: \code{preds} (probabilities for every ro
 \description{
 The paper's two deep-learning comparators (M3), each one network trained jointly on every
 species of every corpus, with one output logit per species. The training is the revision's
-Python trainer (the package's Python module \code{tabpfnsdm.deep_sdm}), called through
-reticulate; this function writes the training table for it (\code{\link[=write_deep_export]{write_deep_export()}}), runs
-it, and reads the predictions back.
+Python trainer (the package's Python module \code{tabpfnsdm.deep_sdm}), run in a separate Python
+process; this function writes the training table for it (\code{\link[=write_deep_export]{write_deep_export()}}), runs it,
+and reads the predictions back. The trainer runs outside the R process because, inside an R
+process that links the system OpenBLAS (Ubuntu's R, for example), PyTorch's batched matrix
+products segfault.
 }
 \details{
 \strong{Models.}

@@ -2,9 +2,11 @@
 #'
 #' The paper's two deep-learning comparators (M3), each one network trained jointly on every
 #' species of every corpus, with one output logit per species. The training is the revision's
-#' Python trainer (the package's Python module `tabpfnsdm.deep_sdm`), called through
-#' reticulate; this function writes the training table for it ([write_deep_export()]), runs
-#' it, and reads the predictions back.
+#' Python trainer (the package's Python module `tabpfnsdm.deep_sdm`), run in a separate Python
+#' process; this function writes the training table for it ([write_deep_export()]), runs it,
+#' and reads the predictions back. The trainer runs outside the R process because, inside an R
+#' process that links the system OpenBLAS (Ubuntu's R, for example), PyTorch's batched matrix
+#' products segfault.
 #'
 #' **Models.**
 #' * `"deepsdm"`: SAGE's optimised DeepSDM, a ResNet of width 1024 with 8 blocks (inner width
@@ -70,33 +72,59 @@ fit_deep_sdm <- function(data, model = c("deepsdm", "masksdm"), seed = 32639L, r
   export <- file.path(run_dir, "export")
   if (!dir.exists(file.path(export, regime))) write_deep_export(data, export)
   runs <- file.path(run_dir, "runs")
-  py <- .deep_py()
-  run <- py$fit(export = export, runs = runs, model = model, regime = regime, seed = seed,
-                corpora = as.list(data$corpus$corpus), max_attempts = as.integer(max_attempts),
-                device = device, max_epochs = as.integer(max_epochs), patience = as.integer(patience),
-                min_delta = min_delta, batch_size = if (!is.null(batch_size)) as.integer(batch_size),
-                warmup = if (!is.null(warmup)) as.integer(warmup), arch = if (length(arch)) reticulate::dict(arch),
-                max_steps_per_epoch = as.integer(max_steps_per_epoch),
-                threads = if (!is.null(threads)) as.integer(threads))
+  args <- list(export = export, runs = runs, model = model, regime = regime, seed = seed,
+               corpora = as.list(data$corpus$corpus), max_attempts = as.integer(max_attempts),
+               device = device, max_epochs = as.integer(max_epochs), patience = as.integer(patience),
+               min_delta = min_delta, batch_size = if (!is.null(batch_size)) as.integer(batch_size),
+               warmup = if (!is.null(warmup)) as.integer(warmup), arch = if (length(arch)) as.list(arch),
+               max_steps_per_epoch = as.integer(max_steps_per_epoch),
+               threads = if (!is.null(threads)) as.integer(threads))
+  run <- .deep_fit_subprocess(args, run_dir)
   .read_deep_run(run, data, model, seed, regime)
+}
+
+## Run tabpfnsdm.deep_sdm.fit() in its own Python process (the Python reticulate would use) and return the run
+## directory it reports. The trainer's log goes to the R console as before.
+.deep_fit_subprocess <- function(args, run_dir) {
+  if (!requireNamespace("jsonlite", quietly = TRUE))
+    stop("fit_deep_sdm() needs the R package 'jsonlite'.", call. = FALSE)
+  py <- .deep_python()
+  path <- tabpfnsdm_python_path()
+  if (is.null(path)) stop("The package's Python module was not found (see tabpfnsdm_python_path()).", call. = FALSE)
+  args <- Filter(Negate(is.null), args)
+  args_file <- file.path(run_dir, "fit_args.json")
+  out_file <- file.path(run_dir, "fit_result.txt")
+  jsonlite::write_json(args, args_file, auto_unbox = TRUE, digits = NA)
+  unlink(out_file)
+  code <- paste0("import json, sys; sys.path.insert(0, ", deparse(path), "); ",
+                 "from tabpfnsdm.deep_sdm import fit; a = json.load(open(", deparse(args_file), ")); ",
+                 "a['corpora'] = list(a['corpora']) if isinstance(a.get('corpora'), list) else a.get('corpora'); ",
+                 "r = fit(**a); open(", deparse(out_file), ", 'w').write(str(r))")
+  status <- system2(py, c("-c", shQuote(code)), stdout = "", stderr = "")
+  if (!identical(as.integer(status), 0L) || !file.exists(out_file))
+    stop("The deep-SDM trainer failed (Python exit status ", status, "); its log is in ", run_dir, ".", call. = FALSE)
+  readLines(out_file, warn = FALSE)[1]
+}
+
+## The Python executable for the trainer: RETICULATE_PYTHON, else the one reticulate is using or would use,
+## checked for the modules the trainer needs.
+.deep_python <- function() {
+  py <- Sys.getenv("RETICULATE_PYTHON")
+  if (!nzchar(py)) {
+    py <- if (reticulate::py_available()) reticulate::py_config()$python else reticulate::py_discover_config()$python
+  }
+  if (is.null(py) || !nzchar(py) || !file.exists(py))
+    stop("fit_deep_sdm() needs a Python with numpy, pandas and torch; set RETICULATE_PYTHON.", call. = FALSE)
+  for (m in c("numpy", "pandas", "torch")) {
+    ok <- system2(py, c("-c", shQuote(paste("import", m))), stdout = FALSE, stderr = FALSE)
+    if (!identical(as.integer(ok), 0L))
+      stop("fit_deep_sdm() needs the Python module '", m, "' in ", py, ".", call. = FALSE)
+  }
+  py
 }
 
 ## The export / run directory name of a regime: "asis" for the survey test (the revision's name), else the regime.
 .deep_regime_dir <- function(regime) if (identical(regime, "survey")) "asis" else regime
-
-## Import the package's Python module tabpfnsdm.deep_sdm (needs numpy, pandas and torch, not tabpfn).
-.deep_py <- function() {
-  if (!is.null(.pkgenv$deep)) return(.pkgenv$deep)
-  for (m in c("numpy", "pandas", "torch")) if (!reticulate::py_module_available(m))
-    stop("fit_deep_sdm() needs the Python module '", m, "' in the Python reticulate is using (",
-         tryCatch(reticulate::py_config()$python, error = function(e) "none"), ").", call. = FALSE)
-  path <- tabpfnsdm_python_path()
-  ## import the package from its folder first (import_from_path() does not take a dotted submodule name); the
-  ## submodule then resolves through the package's own __path__
-  if (!is.null(path)) reticulate::import_from_path("tabpfnsdm", path = path)
-  .pkgenv$deep <- reticulate::import("tabpfnsdm.deep_sdm")
-  .pkgenv$deep
-}
 
 ## A finished Python run directory -> deep_sdm_fit (predictions in data$test_lab order).
 .read_deep_run <- function(run, data, model, seed, regime) {
