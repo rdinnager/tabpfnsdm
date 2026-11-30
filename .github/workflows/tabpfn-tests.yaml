@@ -1,0 +1,96 @@
+# The tests that need the real TabPFN-3 network, and the check that a subset of the paper's results still comes out
+# of the code.
+#
+# TabPFN-3's weights are gated: they download only with a Prior Labs API key whose account has accepted the TabPFN-3
+# licence. The key comes from the repository secret TABPFN_TOKEN, which GitHub does not pass to workflows started from
+# forks; this workflow therefore runs only on pushes to main, on a weekly schedule and by hand, never on pull requests.
+# Without the secret, every step after the first is skipped and the run says so.
+#
+# The weights are downloaded on every run and never put in an Actions cache: caches are readable by any workflow in
+# the repository, including ones started from forks, and the weights must not be redistributed.
+#
+# What runs (CPU only, R release, Ubuntu):
+#   * the whole testthat suite with NOT_CRAN=true and TABPFNSDM_TEST_PYTHON set, so the tests that fit TabPFN, the
+#     finetuning step and the deep-SDM trainer run instead of skipping;
+#   * test-paper-results.R (TABPFNSDM_RESULTS_CHECK=true): the Elith et al. benchmark rebuilt from the disdat package,
+#     and default TabPFN, random forest, MaxNet and GAM scored on the survey data of a fixed subset of species,
+#     compared with the paper's per-species scores (tests/testthat/fixtures/elith_reference.csv) within tolerances
+#     set by how deterministic each model is.
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '0 12 * * 1'   # Mondays, 12:00 UTC
+  workflow_dispatch:
+
+name: tabpfn-tests
+
+permissions: read-all
+
+jobs:
+  tabpfn:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
+      TABPFN_TOKEN: ${{ secrets.TABPFN_TOKEN }}
+      HF_TOKEN: ${{ secrets.HF_TOKEN }}
+      NOT_CRAN: true
+      TABPFNSDM_RESULTS_CHECK: true
+      CUDA_VISIBLE_DEVICES: ''
+    steps:
+      - name: Is the TabPFN key available?
+        id: key
+        run: |
+          if [ -z "$TABPFN_TOKEN" ]; then
+            echo "::warning::The TABPFN_TOKEN secret is not set, so the TabPFN tests cannot run. Add it under Settings > Secrets and variables > Actions."
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@v4
+        if: steps.key.outputs.ok == 'true'
+      - uses: actions/setup-python@v5
+        if: steps.key.outputs.ok == 'true'
+        with:
+          python-version: '3.12'
+      - name: Install CPU torch and the pinned TabPFN
+        if: steps.key.outputs.ok == 'true'
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install "tabpfn>=8.3,<9" numpy pandas
+          echo "TABPFNSDM_TEST_PYTHON=$(which python)" >> "$GITHUB_ENV"
+          echo "RETICULATE_PYTHON=$(which python)" >> "$GITHUB_ENV"
+      - name: Download the TabPFN-3 weights (checks the key and the licence acceptance)
+        if: steps.key.outputs.ok == 'true'
+        env:
+          PYTHONPATH: python
+        run: |
+          python - <<'PY'
+          import numpy as np
+          from tabpfn import TabPFNClassifier
+          from tabpfnsdm.variants import resolve_checkpoint
+          ckpt = resolve_checkpoint("v3_default")
+          rng = np.random.default_rng(1)
+          X = rng.normal(size=(40, 3)); y = (X[:, 0] > 0).astype(int)
+          clf = TabPFNClassifier(model_path=ckpt, device="cpu", n_estimators=1)
+          clf.fit(X, y); print("TabPFN-3 loaded; toy accuracy", (clf.predict(X) == y).mean())
+          PY
+      - uses: r-lib/actions/setup-r@v2
+        if: steps.key.outputs.ok == 'true'
+        with:
+          r-version: release
+          use-public-rspm: true
+      - uses: r-lib/actions/setup-r-dependencies@v2
+        if: steps.key.outputs.ok == 'true'
+        with:
+          extra-packages: any::testthat, any::callr, any::pkgload, any::disdat, any::randomForest, any::maxnet, any::mgcv
+          needs: check
+      - name: Install tabpfnsdm (the TabPFN steps run it in a fresh R process)
+        if: steps.key.outputs.ok == 'true'
+        run: R CMD INSTALL .
+      - name: Tests, with the real TabPFN and the paper-results check
+        if: steps.key.outputs.ok == 'true'
+        run: |
+          Rscript -e 'res <- testthat::test_local(".", reporter = testthat::ProgressReporter$new(show_praise = FALSE), stop_on_failure = TRUE)'

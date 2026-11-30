@@ -1,7 +1,8 @@
 # R CMD check of the tabpfnsdm R package on Linux, macOS and Windows.
 #
-# TabPFN's v3 weights are licensed and cannot be downloaded in CI, so the tests that fit TabPFN (and the R torch
-# MLP) are skipped here: NOT_CRAN=false triggers their skip_on_cran(). Everything else (comparators, block CV,
+# TabPFN's v3 weights are gated, so the tests that fit TabPFN (and the R torch MLP) are skipped here: NOT_CRAN=false
+# triggers their skip_on_cran(). They run in the tabpfn-tests workflow, which has the key (push to main, weekly and by
+# hand), together with the check of the paper's results (test-paper-results.R). Everything else (comparators, block CV,
 # hold-outs, benchmark reader, scoring, deep-SDM data, SAGE, paper statistics) runs. Run the full suite locally with
 # NOT_CRAN=true, RETICULATE_PYTHON pointing at an environment with tabpfn 8.3 and the v3_default weights cached.
 on:
