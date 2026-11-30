@@ -16,7 +16,9 @@ compare_models(
   ncpus = 1L,
   slopes = NULL,
   log10_slopes = TRUE,
-  method = NULL
+  method = NULL,
+  random = c("corpus", "species"),
+  use_u = FALSE
 )
 }
 \arguments{
@@ -52,6 +54,15 @@ rows with a non-positive or missing covariate are dropped.}
 \item{method}{\code{"pooled"} (species-pooled means, species bootstrap) or \code{"mixed"} (the joint
 mixed model, parametric bootstrap). \code{NULL} picks \code{"mixed"} when \code{slopes} are given and
 \code{"pooled"} otherwise. \code{ncpus} applies to \code{"mixed"} only.}
+
+\item{random}{Random effects of the mixed model. \code{"corpus"} (the default) is the model above.
+\code{"species"} keeps only a random intercept per species, \code{value ~ 0 + model + (1 | corpus:species)}:
+with every species scored by every model its fixed effects equal the species-pooled means, so
+its intervals sit around the same means as \code{method = "pooled"} (Figures 4 and 5 of the paper,
+Russell 2026-11-27). Not with \code{slopes}.}
+
+\item{use_u}{Passed to \code{lme4::bootMer()}: \code{TRUE} holds the random effects at their estimates
+(inference conditional on the species and datasets scored), \code{FALSE} draws new ones.}
 }
 \value{
 A data frame of class \code{sdm_comparison}, one row per model then one per extra

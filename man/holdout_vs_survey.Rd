@@ -13,7 +13,9 @@ holdout_vs_survey(
   nsim = 1000L,
   seed = 32639L,
   ncpus = 1L,
-  method = c("pooled", "mixed")
+  method = c("pooled", "mixed"),
+  random = c("corpus", "species"),
+  use_u = FALSE
 )
 }
 \arguments{
@@ -31,6 +33,11 @@ for one metric on the hold-out and on the survey test.}
 \item{method}{\code{"pooled"} (the paper's headline: means over species pooled across datasets,
 intervals from resampling species) or \code{"mixed"} (the joint mixed model above, parametric
 bootstrap).}
+
+\item{random, use_u}{As in \code{\link[=compare_models]{compare_models()}}: \code{random = "species"} keeps only a random intercept
+per species and test, \code{value ~ 0 + model:test + (1 | corpus:species:test)}, whose fixed effects
+equal the species-pooled means; \code{use_u = TRUE} holds that intercept at its estimates in the
+bootstrap (the paper's Figure 5, Russell 2026-11-27).}
 }
 \value{
 A list: \code{gaps} (one row per model) and \code{means} (one row per model and test), and
