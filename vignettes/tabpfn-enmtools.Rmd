@@ -47,8 +47,10 @@ code is tested with `tabpfn>=8.3,<9`, which is also the first release series tha
 if you manage Python yourself, install that (`pip install "tabpfn>=8.3,<9"`) and set `RETICULATE_PYTHON`.
 
 ```{r}
-# Load ENMTools before tabpfnsdm is used: both packages register a parsnip model called "tabpfn_sdm", and
-# whichever loads first owns that name. The code below calls tabpfnsdm only with tabpfnsdm::.
+# Load ENMTools before calling tabpfnsdm::tabpfn_sdm(): both packages register a parsnip model called
+# "tabpfn_sdm", and ENMTools stops loading if one exists already. tabpfnsdm registers its own only when
+# tabpfn_sdm() is first called, and then adds its engine to ENMTools' model. The code below calls tabpfnsdm
+# only with tabpfnsdm::.
 library(ENMTools)
 print(check.tabpfn())
 

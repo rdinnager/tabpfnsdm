@@ -9,6 +9,7 @@ Usage (from the repository root; needs nbformat and jupytext):
     jupytext --to "scripts//py:percent" notebooks/tabpfn_sdm_enmtools.ipynb -o notebooks/scripts/tabpfn_sdm_enmtools.py
 """
 import os
+import re
 import sys
 
 import nbformat
@@ -68,15 +69,28 @@ shares this Python process's environment, so it sees `TABPFN_TOKEN` too.
 The next cell installs the R packages. In Colab they build from source, which takes several minutes the first time
 in a session (`terra` and `glmnet` are the slow ones)."""
 
+SETUP_VIG = r"""## Before you start: Python and the TabPFN-3 weights
+
+TabPFN runs through the Python package `tabpfn` (version 8.3 or later, below 9), which R reaches through
+reticulate: point `RETICULATE_PYTHON` at a Python that has `tabpfn>=8.3,<9` (`pip install "tabpfn>=8.3,<9"`). The
+TabPFN-3 weights are free for non-commercial use but **gated**: make an account at
+[ux.priorlabs.ai](https://ux.priorlabs.ai), accept the TabPFN-3 licence there (`tabpfn-3-license-v1.0`), create an
+API key, and set it as the environment variable `TABPFN_TOKEN` (for example in `~/.Renviron`). Without a valid key
+and an accepted licence, the first prediction stops with a message asking for "a one-time license acceptance".
+
+The code below is not run when this vignette is built, because it needs Python, `tabpfn` and the weights. To run it
+while building the vignette, set those up and set the environment variable
+`ENVVAR=true`. The same tutorial is available as a Jupyter notebook that runs in Colab
+(`notebooks/tabpfn_sdm_basics.ipynb` in the package's repository)."""
+
 # --------------------------------------------------------------------------------------------
 # Notebook 1: basics
 # --------------------------------------------------------------------------------------------
 basics = [
     ("md", badge("tabpfn_sdm_basics") + r"""
 
-# Species distribution models with TabPFN: the basics
-
-This notebook fits **default TabPFN**, the way the paper runs it, to one species, scores it against a
+# Species distribution models with TabPFN: the basics""", "nb"),
+    ("md", r"""This tutorial fits **default TabPFN**, the way the paper runs it, to one species, scores it against a
 presence-absence survey, and compares it with a random forest and MaxNet fitted with the paper's settings. The last
 part shows how to use the paper's finetuned weights, both through `tabpfnsdm` and in the Python `tabpfn` package
 directly.
@@ -87,15 +101,16 @@ of 16 members; each sees every presence and an equal number of background points
 logits are averaged before the softmax. This balancing matters for presence-background data, where background points
 usually far outnumber presences.
 
-Everything runs on a small simulated corpus, so the whole notebook takes a few minutes on a CPU."""),
-    ("md", SETUP_MD),
-    ("py", SETUP_PY),
-    ("md", SETUP_MD2),
+Everything runs on a small simulated corpus, so the whole tutorial takes a few minutes on a CPU."""),
+    ("md", SETUP_MD, "nb"),
+    ("py", SETUP_PY, "nb"),
+    ("md", SETUP_MD2, "nb"),
+    ("md", SETUP_VIG.replace("ENVVAR", "TABPFNSDM_RUN_BASICS"), "vig"),
     ("r", r"""%%R
 if (!requireNamespace("tabpfnsdm", quietly = TRUE)) {
   install.packages(c("remotes", "reticulate", "randomForest", "maxnet"))
   remotes::install_github("REPO")
-}""".replace("REPO", REPO)),
+}""".replace("REPO", REPO), "nb"),
     ("r", r"""%%R
 library(tabpfnsdm)
 
@@ -216,7 +231,7 @@ if (is.null(w)) {
 
 The released file is already a checkpoint in TabPFN's own format, so `tabpfn`'s `TabPFNClassifier(model_path = ...)`
 loads it like any released checkpoint, and so does any other package that takes a TabPFN model path (for example
-ENMTools; see the ENMTools notebook). Keep "v3" in the file name: tabpfn reads the model version from the name.
+ENMTools; see the ENMTools tutorial). Keep "v3" in the file name: tabpfn reads the model version from the name.
 `native_weights(w)` returns such a file unchanged, and converts weights you finetuned yourself with
 `finetune_tabpfn_sdm()` (which hold the network's state only) into that format.
 
@@ -248,7 +263,8 @@ if (is.null(w)) {
 * `block_cv_folds()` gives the paper's spatial block cross-validation over survey sites.
 * `tabpfn_sdm()` is default TabPFN as a parsnip model, for tidymodels workflows.
 * `finetune_tabpfn_sdm()` finetunes TabPFN on your own set of species (it needs a GPU and takes hours).
-* The notebook `tabpfn_sdm_enmtools.ipynb` runs TabPFN through ENMTools.
+* The ENMTools tutorial (the notebook `tabpfn_sdm_enmtools.ipynb`, or `vignette("tabpfn-enmtools")`) runs TabPFN
+  through ENMTools.
 
 The TabPFN weights carry Prior Labs' non-commercial licence. This package does not redistribute the base weights; the
 paper's finetuned weights are a modified TabPFN-3 model under the same licence (non-commercial only, outputs
@@ -300,8 +316,10 @@ if (!requireNamespace("ENMTools", quietly = TRUE) ||
 }
 if (!requireNamespace("tabpfnsdm", quietly = TRUE)) remotes::install_github("REPO")""".replace("REPO", REPO), "nb"),
     ("r", r"""%%R
-# Load ENMTools before tabpfnsdm is used: both packages register a parsnip model called "tabpfn_sdm", and
-# whichever loads first owns that name. The code below calls tabpfnsdm only with tabpfnsdm::.
+# Load ENMTools before calling tabpfnsdm::tabpfn_sdm(): both packages register a parsnip model called
+# "tabpfn_sdm", and ENMTools stops loading if one exists already. tabpfnsdm registers its own only when
+# tabpfn_sdm() is first called, and then adds its engine to ENMTools' model. The code below calls tabpfnsdm
+# only with tabpfnsdm::.
 library(ENMTools)
 print(check.tabpfn())
 
@@ -452,6 +470,12 @@ run <- identical(Sys.getenv("TABPFNSDM_RUN_ENMTOOLS"), "true") &&
   "enmtools.tabpfn" %in% getNamespaceExports("ENMTools") &&
   reticulate::py_module_available("tabpfn")"""
 
+BASICS_RUN = r"""# The code needs Python with tabpfn and the TabPFN weights, so it runs only when asked for. The checks are
+# ordered so that Python is never started unless the run was asked for.
+run <- identical(Sys.getenv("TABPFNSDM_RUN_BASICS"), "true") &&
+  all(vapply(c("randomForest", "maxnet"), requireNamespace, logical(1), quietly = TRUE)) &&
+  reticulate::py_module_available("tabpfn")"""
+
 PRACTICE_RUN = r"""# The code downloads data from GBIF and CHELSA and needs Python with tabpfn and the TabPFN weights, so it runs only
 # when asked for. The checks are ordered so that Python is never started unless the run was asked for.
 run <- identical(Sys.getenv("TABPFNSDM_RUN_PRACTICE"), "true") &&
@@ -479,8 +503,16 @@ knitr::opts_chunk$set(collapse = TRUE, comment = "#>", eval = run)
         if kind == "md":
             out.append(src + "\n")
         elif kind == "r":
-            body = src.split("\n", 1)[1] if src.startswith("%%R") else src
-            out.append("```{r}\n" + body + "\n```\n")
+            opts = ""
+            if src.startswith("%%R"):
+                magic, body = src.split("\n", 1)
+                w = re.search(r"-w (\d+)", magic)
+                h = re.search(r"-h (\d+)", magic)
+                if w and h:   # rpy2 sizes in pixels at 100 dpi; knitr in inches
+                    opts = f", fig.width = {int(w.group(1)) / 100:g}, fig.height = {int(h.group(1)) / 100:g}"
+            else:
+                body = src
+            out.append("```{r" + opts + "}\n" + body + "\n```\n")
     return "\n".join(out)
 
 
@@ -497,6 +529,8 @@ os.makedirs(os.path.join(ROOT, "notebooks", "scripts"), exist_ok=True)
 os.makedirs(os.path.join(ROOT, "vignettes"), exist_ok=True)
 for name, cells in (("tabpfn_sdm_basics", basics), ("tabpfn_sdm_enmtools", enm)):
     put(os.path.join(ROOT, "notebooks", name + ".ipynb"), nbformat.writes(notebook(cells)) + "\n")
+put(os.path.join(ROOT, "vignettes", "tabpfn-basics.Rmd"),
+    vignette(basics, "Species distribution models with TabPFN: the basics", BASICS_RUN))
 put(os.path.join(ROOT, "vignettes", "tabpfn-enmtools.Rmd"),
     vignette(enm, "TabPFN species distribution models through ENMTools", ENM_RUN))
 print("ok")

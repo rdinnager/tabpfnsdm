@@ -6,7 +6,7 @@
 #       extension: .py
 #       format_name: percent
 #       format_version: '1.3'
-#       jupytext_version: 1.19.5
+#       jupytext_version: 1.19.7
 #   kernelspec:
 #     display_name: Python 3
 #     language: python
@@ -102,8 +102,10 @@ if IN_COLAB:
 # if (!requireNamespace("tabpfnsdm", quietly = TRUE)) remotes::install_github("rdinnager/tabpfnsdm")
 
 # %% language="R"
-# # Load ENMTools before tabpfnsdm is used: both packages register a parsnip model called "tabpfn_sdm", and
-# # whichever loads first owns that name. The code below calls tabpfnsdm only with tabpfnsdm::.
+# # Load ENMTools before calling tabpfnsdm::tabpfn_sdm(): both packages register a parsnip model called
+# # "tabpfn_sdm", and ENMTools stops loading if one exists already. tabpfnsdm registers its own only when
+# # tabpfn_sdm() is first called, and then adds its engine to ENMTools' model. The code below calls tabpfnsdm
+# # only with tabpfnsdm::.
 # library(ENMTools)
 # print(check.tabpfn())
 #

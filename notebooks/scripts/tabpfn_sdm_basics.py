@@ -17,8 +17,9 @@
 # [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/rdinnager/tabpfnsdm/blob/main/notebooks/tabpfn_sdm_basics.ipynb)
 #
 # # Species distribution models with TabPFN: the basics
-#
-# This notebook fits **default TabPFN**, the way the paper runs it, to one species, scores it against a
+
+# %% [markdown]
+# This tutorial fits **default TabPFN**, the way the paper runs it, to one species, scores it against a
 # presence-absence survey, and compares it with a random forest and MaxNet fitted with the paper's settings. The last
 # part shows how to use the paper's finetuned weights, both through `tabpfnsdm` and in the Python `tabpfn` package
 # directly.
@@ -29,7 +30,7 @@
 # logits are averaged before the softmax. This balancing matters for presence-background data, where background points
 # usually far outnumber presences.
 #
-# Everything runs on a small simulated corpus, so the whole notebook takes a few minutes on a CPU.
+# Everything runs on a small simulated corpus, so the whole tutorial takes a few minutes on a CPU.
 
 # %% [markdown]
 # ## Before you start: the TabPFN-3 weights
@@ -229,7 +230,7 @@ if IN_COLAB:
 #
 # The released file is already a checkpoint in TabPFN's own format, so `tabpfn`'s `TabPFNClassifier(model_path = ...)`
 # loads it like any released checkpoint, and so does any other package that takes a TabPFN model path (for example
-# ENMTools; see the ENMTools notebook). Keep "v3" in the file name: tabpfn reads the model version from the name.
+# ENMTools; see the ENMTools tutorial). Keep "v3" in the file name: tabpfn reads the model version from the name.
 # `native_weights(w)` returns such a file unchanged, and converts weights you finetuned yourself with
 # `finetune_tabpfn_sdm()` (which hold the network's state only) into that format.
 #
@@ -264,7 +265,8 @@ if IN_COLAB:
 # * `block_cv_folds()` gives the paper's spatial block cross-validation over survey sites.
 # * `tabpfn_sdm()` is default TabPFN as a parsnip model, for tidymodels workflows.
 # * `finetune_tabpfn_sdm()` finetunes TabPFN on your own set of species (it needs a GPU and takes hours).
-# * The notebook `tabpfn_sdm_enmtools.ipynb` runs TabPFN through ENMTools.
+# * The ENMTools tutorial (the notebook `tabpfn_sdm_enmtools.ipynb`, or `vignette("tabpfn-enmtools")`) runs TabPFN
+#   through ENMTools.
 #
 # The TabPFN weights carry Prior Labs' non-commercial licence. This package does not redistribute the base weights; the
 # paper's finetuned weights are a modified TabPFN-3 model under the same licence (non-commercial only, outputs
