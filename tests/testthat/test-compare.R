@@ -107,3 +107,17 @@ test_that("the mixed method is still available", {
   expect_identical(attr(res, "method"), "mixed")
   expect_lt(abs(res$diff[res$model == "finetuned"] - 0.02), 0.006)
 })
+
+test_that("a species-only random intercept gives the pooled means, with conditional intervals around them", {
+  skip_if_not_installed("lme4")
+  set.seed(4)
+  d <- expand.grid(corpus = paste0("c", 1:3), species = 1:12, model = c("default", "a", "b"),
+                   stringsAsFactors = FALSE)
+  d$species <- paste(d$corpus, d$species)
+  d$value <- 0.7 + 0.03 * (d$model == "a") + rnorm(nrow(d), sd = 0.05)
+  m <- compare_models(d, method = "mixed", random = "species", use_u = TRUE, nsim = 40)
+  p <- tapply(d$value, d$model, mean)
+  expect_equal(m$mean, as.vector(p[m$model]), tolerance = 1e-8)
+  expect_true(all(m$mean_lo < m$mean & m$mean < m$mean_hi))
+  expect_error(compare_models(cbind(d, x = 1), slopes = "x", random = "species"), "random")
+})

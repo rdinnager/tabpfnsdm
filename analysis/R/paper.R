@@ -8,7 +8,7 @@ MODEL_LABELS <- c(default = "TabPFN, default", per_dataset = "TabPFN, finetuned 
                   all_datasets = "TabPFN, finetuned on all datasets",
                   blk_all_datasets = "TabPFN, finetuned on all datasets (block-CV training)",
                   loo = "TabPFN, finetuned on the other datasets",
-                  blk_loo = "TabPFN, finetuned on the other datasets (block-CV training)", rf = "Random forest", maxnet = "MaxNet",
+                  blk_loo = "TabPFN, finetuned on the other datasets (block-CV training)", rf = "Random Forest", maxnet = "MaxNet",
                   gam = "GAM", mlp = "MLP", unbalanced = "TabPFN, unbalanced", rf_tuned = "Random forest, tuned per dataset",
                   deepsdm = "DeepSDM", masksdm = "MaskSDM")
 TABLE1_MODELS <- c("default", "per_dataset", "all_datasets", "blk_all_datasets", "loo", "blk_loo", "rf", "maxnet",
@@ -42,10 +42,10 @@ table1_scores <- function(scores, metrics = c("roc_auc", "pr_auc", "calibration_
 
 ## ---- Table 1 and Figure 2 ------------------------------------------------------------------------------
 #' Table 1: species-pooled means and paired differences from default TabPFN per regime x metric (compare_models,
-#' method "pooled", species bootstrap; Russell 2026-11-17/23). Only the survey tests (as-is and block CV); the
+#' method "mixed" with a species random intercept and a conditional bootstrap since 2026-11-27; "pooled" before). Only the survey tests (as-is and block CV); the
 #' hold-outs are a separate analysis. 68% intervals of the differences are the figure's bars.
-## `method = "mixed"`, `level = 0.68` gives Figure 3's bars: the joint mixed model's paired differences from default
-## TabPFN (species and corpus intercepts cancel), drawn around the species-pooled means (Russell 2026-11-26).
+## `method = "mixed"`, `level = 0.95` gives Figure 4's bars: a mixed model with a species random intercept only,
+## bootstrapped with the intercepts held at their estimates; its fixed effects equal the pooled means (Russell 2026-11-27).
 table1_joint <- function(scores, nsim = 1000L, ncpus = 1L, metrics = c("roc_auc", "pr_auc"),
                          regimes = c("survey", "block"), models = TABLE1_MODELS, optional = "maxnet",
                          method = "pooled", level = 0.95) {
@@ -53,22 +53,24 @@ table1_joint <- function(scores, nsim = 1000L, ncpus = 1L, metrics = c("roc_auc"
   for (rg in regimes) for (mt in metrics) {
     g <- .slice(scores, rg, mt, models)[, c("corpus", "species", "model", "value")]
     if (length(unique(g$model)) < 2 || !"default" %in% g$model) next
-    cmp <- tabpfnsdm::compare_models(g, reference = "default", optional = optional, nsim = nsim,
-                                     method = method, level = level, ncpus = ncpus)
+    cmp <- if (method == "mixed")
+      tabpfnsdm::compare_models(g, reference = "default", optional = optional, nsim = nsim, method = "mixed",
+                                level = level, ncpus = ncpus, random = "species", use_u = TRUE)
+    else tabpfnsdm::compare_models(g, reference = "default", optional = optional, nsim = nsim, method = method,
+                                   level = level, ncpus = ncpus)
     r <- as.data.frame(unclass(cmp))
     if (method == "mixed") {
-      ## each model relative to the mean of all models in the comparison (Russell 2026-11-26, option 2): the shared
-      ## species and corpus intercepts cancel and every model, default included, gets an interval of the same kind.
-      ## cen_lo / cen_hi are offsets from the point estimate, to be added to a model's pooled mean.
+      ## Figure 4's bars (Russell 2026-11-27): a species random intercept only, bootstrapped with the intercepts held
+      ## at their estimates. With every species scored by every model, each fixed effect is the model's pooled mean, so
+      ## the interval of the fixed effect sits around Table 1's mean. cen_lo / cen_hi are offsets from that estimate.
+      r$cen_lo <- ifelse(r$term == "level", r$mean_lo - r$mean, NA_real_)
+      r$cen_hi <- ifelse(r$term == "level", r$mean_hi - r$mean, NA_real_)
+      ## Table 1 uses this model too (Russell 2026-11-27): 68% intervals of the differences, as the pooled method gives
       B <- attr(cmp, "boot")
-      ms <- unique(r$model[r$term == "level"])
-      Bc <- B[, ms, drop = FALSE] - rowMeans(B[, ms, drop = FALSE])
-      fe <- r$mean[match(ms, r$model)]; est <- fe - mean(fe)
-      a <- (1 - level) / 2
-      off_lo <- stats::setNames(apply(Bc, 2, stats::quantile, a, na.rm = TRUE) - est, ms)
-      off_hi <- stats::setNames(apply(Bc, 2, stats::quantile, 1 - a, na.rm = TRUE) - est, ms)
-      r$cen_lo <- ifelse(r$term == "level", off_lo[r$model], NA_real_)
-      r$cen_hi <- ifelse(r$term == "level", off_hi[r$model], NA_real_)
+      d68 <- \(m, p) if (m == "default" || !m %in% colnames(B)) NA_real_ else
+        unname(stats::quantile(B[, m] - B[, "default"], p, na.rm = TRUE))
+      r$diff_lo68 <- vapply(seq_len(nrow(r)), \(i) if (r$term[i] == "level") d68(r$model[i], 0.16) else NA_real_, 0)
+      r$diff_hi68 <- vapply(seq_len(nrow(r)), \(i) if (r$term[i] == "level") d68(r$model[i], 0.84) else NA_real_, 0)
     }
     r$regime <- rg; r$metric <- mt; r$reference <- "default"
     out[[length(out) + 1L]] <- r
@@ -89,24 +91,31 @@ table_s21 <- function(scores, metrics = c("roc_auc", "pr_auc"), regimes = c("sur
 }
 
 #' Table 1 as Markdown: the paper's layout, one block per test.
-table1_markdown <- function(t1) {
+table1_markdown <- function(t1, ranks = NULL) {
   t1 <- t1[t1$term == "level", ]
+  rk <- \(rg, mt, m) { if (is.null(ranks)) return(rep("", length(m)))
+    r <- ranks[ranks$regime == rg & ranks$metric == mt, ]; v <- r$mean_rank[match(m, r$model)]
+    ifelse(is.na(v), "—", sprintf("%.2f", v)) }
   fmt <- \(e, l, h) ifelse(is.na(l), sprintf("%.3f", e), sprintf("%.3f [%.3f, %.3f]", e, l, h))
-  fmd <- \(e, l, h) ifelse(is.na(l), "—", sprintf("%+.3f [%+.3f, %+.3f]", e, l, h))
+  ## No contrasts with default TabPFN (Russell 2026-11-27: a single reference model is arbitrary); the means and their
+  ## intervals only. The differences stay in table1.csv for the text.
   md <- character(0)
   for (rg in intersect(c("survey", "block"), t1$regime)) {
     a <- t1[t1$regime == rg & t1$metric == "roc_auc", ]
     b <- t1[t1$regime == rg & t1$metric == "pr_auc", ]
     a <- a[order(match(a$model, TABLE1_MODELS)), ]
+    if (!is.null(ranks)) {  # rows by mean rank on ROC-AUC, best first (Russell 2026-11-27)
+      r <- ranks[ranks$regime == rg & ranks$metric == "roc_auc", ]
+      a <- a[order(r$mean_rank[match(a$model, r$model)]), ]
+    }
     b <- b[match(a$model, b$model), ]
     lab <- ifelse(a$n_species < a$n_species[1], sprintf("%s (%d species, %d datasets)", MODEL_LABELS[a$model],
                                                         a$n_species, a$n_corpora), MODEL_LABELS[a$model])
     md <- c(md, sprintf("**%s** (%d datasets, %d species)", REGIME_LABELS[[rg]], a$n_corpora[1], a$n_species[1]), "",
-            "| Model | ROC-AUC | Difference from default | PR-AUC | Difference from default | Datasets above default |",
-            "| --- | --- | --- | --- | --- | --- |",
-            sprintf("| %s | %s | %s | %s | %s | %s |", lab, fmt(a$mean, a$mean_lo, a$mean_hi),
-                    fmd(a$diff, a$diff_lo, a$diff_hi), fmt(b$mean, b$mean_lo, b$mean_hi), fmd(b$diff, b$diff_lo, b$diff_hi),
-                    ifelse(is.na(a$corpora_above_reference), "—", paste(a$corpora_above_reference, "of", a$n_corpora))), "")
+            "| Model | ROC-AUC | PR-AUC | Mean rank, ROC-AUC | Mean rank, PR-AUC |",
+            "| --- | --- | --- | --- | --- |",
+            sprintf("| %s | %s | %s | %s | %s |", lab, fmt(a$mean, a$mean_lo, a$mean_hi), fmt(b$mean, b$mean_lo, b$mean_hi),
+                    rk(rg, "roc_auc", a$model), rk(rg, "pr_auc", a$model)), "")
   }
   md
 }
@@ -125,7 +134,7 @@ species_table <- function(scores, measures) {
 
 ## ---- hold-out versus survey (R1.7) -------------------------------------------------------------------------
 holdout_analysis <- function(scores, nsim = 1000L, ncpus = 1L) {
-  gaps <- list(); means <- list()
+  gaps <- list(); means <- list(); fig <- list()
   for (h in c("random", "spatial")) for (mt in c("roc_auc", "pr_auc")) {
     ho <- .slice(scores, paste0("holdout_", h), mt, HOLDOUT_MODELS)
     sv <- .slice(scores, "survey", mt, HOLDOUT_MODELS)
@@ -133,8 +142,12 @@ holdout_analysis <- function(scores, nsim = 1000L, ncpus = 1L) {
     r <- tabpfnsdm::holdout_vs_survey(ho, sv, nsim = nsim, ncpus = ncpus)
     gaps[[length(gaps) + 1L]] <- cbind(holdout = h, metric = mt, r$gaps)
     means[[length(means) + 1L]] <- cbind(holdout = h, metric = mt, r$means)
+    ## Figure 5's bars: species-intercept mixed model, conditional bootstrap, 95% (Russell 2026-11-27)
+    rf <- tabpfnsdm::holdout_vs_survey(ho, sv, nsim = nsim, ncpus = ncpus, method = "mixed", random = "species",
+                                       use_u = TRUE)
+    fig[[length(fig) + 1L]] <- cbind(holdout = h, metric = mt, rf$means)
   }
-  list(gaps = do.call(rbind, gaps), means = do.call(rbind, means))
+  list(gaps = do.call(rbind, gaps), means = do.call(rbind, means), fig_means = do.call(rbind, fig))
 }
 
 ## ---- block-CV cost (M6) --------------------------------------------------------------------------------------

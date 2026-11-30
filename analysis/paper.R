@@ -54,19 +54,15 @@ inputs <- list(
 
 analyses <- list(
   ## Table 1 and Figure 2
-  tar_target(table1, table1_joint(scores, nsim = NSIM, ncpus = NCPU)),
+  ## Table 1 and Figure 4: species-intercept mixed model, conditional bootstrap, 95% (Russell 2026-11-27)
+  tar_target(table1, table1_joint(scores, nsim = NSIM, ncpus = NCPU, method = "mixed", level = 0.95)),
   tar_target(table1_files, c(write_csv_atomic(table1, P("table1.csv")),
-                             { f <- P("table1.md"); t <- paste0(f, ".tmp"); writeLines(table1_markdown(table1), t, useBytes = TRUE)
+                             { f <- P("table1.md"); t <- paste0(f, ".tmp"); writeLines(table1_markdown(table1, ranks_main$ranks), t, useBytes = TRUE)
                                file.rename(t, f); f }), format = "file"),
-  ## Figure 3's bars: the joint mixed model's paired 68% intervals (Russell 2026-11-26)
-  tar_target(table1_m68, table1_joint(scores, nsim = NSIM, ncpus = NCPU, method = "mixed", level = 0.68)),
-  tar_target(table1_m68_file, write_csv_atomic(table1_m68, P("table1_mixed68.csv")), format = "file"),
   ## deep SDMs beside default, finetuned TabPFN and RF on the species they were scored on (Supplement figure, Results)
-  tar_target(deep_t1, table1_joint(scores, nsim = NSIM, ncpus = NCPU, models = DEEP_FIG_MODELS, optional = NULL)),
-  tar_target(deep_m68, table1_joint(scores, nsim = NSIM, ncpus = NCPU, models = DEEP_FIG_MODELS, optional = NULL,
-                                    method = "mixed", level = 0.68)),
-  tar_target(deep_t1_files, c(write_csv_atomic(deep_t1, P("deep_comparison.csv")),
-                              write_csv_atomic(deep_m68, P("deep_comparison_mixed68.csv"))), format = "file"),
+  tar_target(deep_t1, table1_joint(scores, nsim = NSIM, ncpus = NCPU, models = DEEP_FIG_MODELS, optional = NULL,
+                                   method = "mixed", level = 0.95)),
+  tar_target(deep_t1_files, write_csv_atomic(deep_t1, P("deep_comparison.csv")), format = "file"),
   ## rank-based tests (Friedman aligned ranks, post hoc; Valavi et al. 2022)
   tar_target(ranks_main, rank_tests(scores)),
   tar_target(ranks_deep, rank_tests(scores, DEEP_FIG_MODELS)),
@@ -83,7 +79,9 @@ analyses <- list(
   ## hold-out versus survey (R1.7)
   tar_target(holdout, holdout_analysis(scores, nsim = NSIM, ncpus = NCPU)),
   tar_target(holdout_files, c(write_or_note(holdout$gaps, P("holdout_vs_survey_gaps.csv"), "hold-out scores"),
-                              write_or_note(holdout$means, P("holdout_vs_survey_means.csv"), "hold-out scores")), format = "file"),
+                              write_or_note(holdout$means, P("holdout_vs_survey_means.csv"), "hold-out scores"),
+                              write_or_note(holdout$fig_means, P("holdout_vs_survey_means_mixed95.csv"), "hold-out scores")),
+             format = "file"),
   ## block-CV cost (M6)
   tar_target(blockcost, block_cost_analysis(scores, nsim = NSIM, ncpus = NCPU)),
   tar_target(blockcost_file, write_or_note(blockcost, P("block_cost.csv"), "both tests"), format = "file"),
@@ -132,10 +130,10 @@ analyses <- list(
 )
 
 figures <- list(
-  tar_target(fig_results_files, save_figure(fig_results(table1, table1_m68), P("fig_results"), 18, 9.8), format = "file"),
-  tar_target(fig_deep_files, save_figure(fig_results(deep_t1, deep_m68), P("figS_deep_sdm"), 18, 9.8), format = "file"),
+  tar_target(fig_results_files, save_figure(fig_results(table1, table1), P("fig_results"), 18, 9.8), format = "file"),
+  tar_target(fig_deep_files, save_figure(fig_results(deep_t1, deep_t1), P("figS_deep_sdm"), 18, 9.8), format = "file"),
   tar_target(fig_holdout_files, unlist(lapply(c("roc_auc", "pr_auc"), \(m) save_figure(
-    if (is.null(holdout$means)) placeholder("hold-out scores") else fig_holdout(holdout$means, m),
+    if (is.null(holdout$means)) placeholder("hold-out scores") else fig_holdout(holdout$fig_means, m),
     P(paste0("fig_holdout_vs_survey_", m)), 18, 9))), format = "file"),
   tar_target(fig_npres_files, save_figure(fig_npres(m4, "roc_auc"), P("fig_npres_roc_auc"), 18, 13), format = "file"),
   tar_target(fig_npres_vs_rf_files, save_figure(fig_npres_vs_rf(m4, "roc_auc"), P("figS_npres_vs_rf_roc_auc"), 18, 22),
@@ -146,10 +144,11 @@ figures <- list(
   tar_target(fig_reliability_files, save_figure(if (is.null(reliability)) placeholder("per-site predictions") else
                                                   fig_reliability(reliability), P("figS_reliability"), 11, 12.5), format = "file"),
   tar_target(fig_overview_files, save_figure(fig_overview(length(unique(scores$corpus)), length(tabpfnsdm::benchmark_predictors())),
-                                             P("fig_overview"), 18, 9.4), format = "file"),
+                                             P("fig_overview"), 18, 9.3), format = "file"),
   tar_target(schematic, fig_tabpfn_schematic(length(tabpfnsdm::benchmark_predictors()))),
   tar_target(fig_schematic_files, c(save_figure(schematic$full, P("figS_tabpfn_schematic"), 18, 12.5),
-                                    save_figure(schematic$main, P("fig_tabpfn_one_species"), 11, 6.5)), format = "file")
+                                    save_figure(fig_tabpfn_main(length(tabpfnsdm::benchmark_predictors())),
+                                                P("fig_tabpfn_main"), 14, 11.8)), format = "file")
 )
 
 numbers <- list(

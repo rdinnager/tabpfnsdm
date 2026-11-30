@@ -37,8 +37,8 @@ complete_species <- function(scores, optional = "maxnet") {
 }
 
 ## Parametric bootstrap of the fixed effects, the paper's way (bootMer, use.u = FALSE, seed first).
-.boot_fixef <- function(fit, nsim, seed, ncpus) {
-  bt <- .boot_mer(fit, nsim, seed, ncpus)
+.boot_fixef <- function(fit, nsim, seed, ncpus, use_u = FALSE) {
+  bt <- .boot_mer(fit, nsim, seed, ncpus, use_u = use_u)
   B <- bt$t
   colnames(B) <- names(lme4::fixef(fit))
   B
@@ -49,16 +49,16 @@ complete_species <- function(scores, optional = "maxnet") {
 ## on Windows a socket cluster is started with lme4 loaded and this session's library paths. (parallel = "snow"
 ## without a cluster left lme4 unloaded on the workers: "object 'mkGlmerDevfun' not found", 2026-11-18.)
 ## bootMer simulates every bootstrap response in the main process first, so the result does not depend on the backend.
-.boot_mer <- function(fit, nsim, seed, ncpus) {
+.boot_mer <- function(fit, nsim, seed, ncpus, use_u = FALSE) {
   f <- \(m) lme4::fixef(m)
-  if (ncpus <= 1) return(.with_seed(seed, lme4::bootMer(fit, f, nsim = nsim, type = "parametric", use.u = FALSE)))
+  if (ncpus <= 1) return(.with_seed(seed, lme4::bootMer(fit, f, nsim = nsim, type = "parametric", use.u = use_u)))
   if (.Platform$OS.type == "unix")
-    return(.with_seed(seed, lme4::bootMer(fit, f, nsim = nsim, type = "parametric", use.u = FALSE,
+    return(.with_seed(seed, lme4::bootMer(fit, f, nsim = nsim, type = "parametric", use.u = use_u,
                                           parallel = "multicore", ncpus = ncpus)))
   cl <- parallel::makePSOCKcluster(ncpus)
   on.exit(parallel::stopCluster(cl), add = TRUE)
   parallel::clusterCall(cl, function(p) { .libPaths(p); loadNamespace("lme4"); NULL }, .libPaths())
-  .with_seed(seed, lme4::bootMer(fit, f, nsim = nsim, type = "parametric", use.u = FALSE,
+  .with_seed(seed, lme4::bootMer(fit, f, nsim = nsim, type = "parametric", use.u = use_u,
                                  parallel = "snow", ncpus = ncpus, cl = cl))
 }
 .pboot <- function(v) 2 * min(mean(v <= 0), mean(v >= 0))
@@ -95,12 +95,18 @@ complete_species <- function(scores, optional = "maxnet") {
 #' @param method `"pooled"` (the paper's headline: means over species pooled across datasets,
 #'   intervals from resampling species) or `"mixed"` (the joint mixed model above, parametric
 #'   bootstrap).
+#' @param random,use_u As in [compare_models()]: `random = "species"` keeps only a random intercept
+#'   per species and test, `value ~ 0 + model:test + (1 | corpus:species:test)`, whose fixed effects
+#'   equal the species-pooled means; `use_u = TRUE` holds that intercept at its estimates in the
+#'   bootstrap (the paper's Figure 5, Russell 2026-11-27).
 #' @return A list: `gaps` (one row per model) and `means` (one row per model and test), and
 #'   the bootstrap draws as `boot`.
 #' @export
 holdout_vs_survey <- function(holdout, survey, reference = "default", baseline = "rf", optional = "maxnet",
-                              nsim = 1000L, seed = 32639L, ncpus = 1L, method = c("pooled", "mixed")) {
+                              nsim = 1000L, seed = 32639L, ncpus = 1L, method = c("pooled", "mixed"),
+                              random = c("corpus", "species"), use_u = FALSE) {
   method <- match.arg(method)
+  random <- match.arg(random)
   if (method == "mixed") .need("lme4", "hold-out comparison")
   cols <- c("corpus", "species", "model", "value")
   d <- rbind(cbind(as.data.frame(holdout)[, cols], test = "holdout"),
@@ -122,9 +128,10 @@ holdout_vs_survey <- function(holdout, survey, reference = "default", baseline =
   d$ct <- interaction(d$corpus, d$test, drop = TRUE)
   d$cst <- interaction(d$corpus, d$species, d$test, drop = TRUE)
   d$cmt <- interaction(d$corpus, d$model, d$test, drop = TRUE)
-  fit <- .lmer(value ~ 0 + model:test + (1 | ct) + (1 | cst) + (1 | cmt), d)
+  fit <- if (random == "species") .lmer(value ~ 0 + model:test + (1 | cst), d) else
+    .lmer(value ~ 0 + model:test + (1 | ct) + (1 | cst) + (1 | cmt), d)
   fe <- lme4::fixef(fit)
-  B <- .boot_fixef(fit, nsim, seed, ncpus)
+  B <- .boot_fixef(fit, nsim, seed, ncpus, use_u = use_u)
   nm <- \(m, t) paste0("model", m, ":test", t)
   means <- do.call(rbind, lapply(ms, \(m) do.call(rbind, lapply(c("holdout", "survey"), \(t) {
     v <- B[, nm(m, t)]

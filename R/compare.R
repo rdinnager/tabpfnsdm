@@ -59,6 +59,13 @@
 #' @param method `"pooled"` (species-pooled means, species bootstrap) or `"mixed"` (the joint
 #'   mixed model, parametric bootstrap). `NULL` picks `"mixed"` when `slopes` are given and
 #'   `"pooled"` otherwise. `ncpus` applies to `"mixed"` only.
+#' @param random Random effects of the mixed model. `"corpus"` (the default) is the model above.
+#'   `"species"` keeps only a random intercept per species, `value ~ 0 + model + (1 | corpus:species)`:
+#'   with every species scored by every model its fixed effects equal the species-pooled means, so
+#'   its intervals sit around the same means as `method = "pooled"` (Figures 4 and 5 of the paper,
+#'   Russell 2026-11-27). Not with `slopes`.
+#' @param use_u Passed to `lme4::bootMer()`: `TRUE` holds the random effects at their estimates
+#'   (inference conditional on the species and datasets scored), `FALSE` draws new ones.
 #' @return A data frame of class `sdm_comparison`, one row per model then one per extra
 #'   contrast: `model` (or `contrast`), `n_species`, `n_corpora`, `mean` and its interval
 #'   (`mean_lo`, `mean_hi`), the difference from `reference` (`diff`, `diff_lo`, `diff_hi`,
@@ -80,9 +87,12 @@
 #' }
 compare_models <- function(scores, reference = "default", contrasts = NULL, complete = TRUE,
                            optional = NULL, nsim = 1000L, level = 0.95, seed = 32639L, ncpus = 1L,
-                           slopes = NULL, log10_slopes = TRUE, method = NULL) {
+                           slopes = NULL, log10_slopes = TRUE, method = NULL,
+                           random = c("corpus", "species"), use_u = FALSE) {
   method <- match.arg(method %||% if (length(slopes)) "mixed" else "pooled", c("pooled", "mixed"))
+  random <- match.arg(random)
   if (method == "pooled" && length(slopes)) stop("Slopes need `method = \"mixed\"`.", call. = FALSE)
+  if (random == "species" && length(slopes)) stop("Slopes need `random = \"corpus\"`.", call. = FALSE)
   if (method == "mixed") .need("lme4", "joint model")
   need <- c("corpus", "species", "model", "value", slopes)
   miss <- setdiff(need, names(scores))
@@ -132,8 +142,8 @@ compare_models <- function(scores, reference = "default", contrasts = NULL, comp
   }
   ## (with no slopes sv is empty, and paste0("model:", character(0)) would still give "model:")
   sl <- function(fmt) if (length(sv)) sprintf(fmt, sv) else character(0)
-  rhs <- c("0 + model", sl("model:%s"), "(1 | corpus)", sl("(0 + %s | corpus)"),
-           "(1 | cs)", "(1 | cm)", sl("(0 + %s | cm)"))
+  rhs <- if (random == "species") c("0 + model", "(1 | cs)") else
+    c("0 + model", sl("model:%s"), "(1 | corpus)", sl("(0 + %s | corpus)"), "(1 | cs)", "(1 | cm)", sl("(0 + %s | cm)"))
   form <- stats::as.formula(paste("value ~", paste(rhs, collapse = " + ")))
   ## The formula is inlined into the call: lme4 evaluates a formula passed as a variable in a frame
   ## where it may not exist ("object not found" from mkFormula).
@@ -142,7 +152,7 @@ compare_models <- function(scores, reference = "default", contrasts = NULL, comp
   fit <- eval(bquote(lme4::lmer(.(form), data = .(d), REML = TRUE, control = .(ctrl))))
   fe <- lme4::fixef(fit)
   names(fe) <- sub("^model", "", names(fe))
-  bt <- .boot_mer(fit, nsim, seed, ncpus)
+  bt <- .boot_mer(fit, nsim, seed, ncpus, use_u = use_u)
   B <- bt$t
   colnames(B) <- names(fe)
   a <- (1 - level) / 2
