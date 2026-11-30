@@ -7,7 +7,6 @@ Usage (from the repository root; needs nbformat and jupytext):
     python notebooks/build_notebooks.py .
     jupytext --to "scripts//py:percent" notebooks/tabpfn_sdm_basics.ipynb -o notebooks/scripts/tabpfn_sdm_basics.py
     jupytext --to "scripts//py:percent" notebooks/tabpfn_sdm_enmtools.ipynb -o notebooks/scripts/tabpfn_sdm_enmtools.py
-    jupytext --to "scripts//py:percent" notebooks/tabpfn_sdm_in_practice.ipynb -o notebooks/scripts/tabpfn_sdm_in_practice.py
 """
 import os
 import sys
@@ -250,8 +249,6 @@ if (is.null(w)) {
 * `tabpfn_sdm()` is default TabPFN as a parsnip model, for tidymodels workflows.
 * `finetune_tabpfn_sdm()` finetunes TabPFN on your own set of species (it needs a GPU and takes hours).
 * The notebook `tabpfn_sdm_enmtools.ipynb` runs TabPFN through ENMTools.
-* The notebook `tabpfn_sdm_in_practice.ipynb` shows, on real GBIF data, how to choose between default TabPFN and the
-  all-datasets finetune with and without survey species.
 
 The TabPFN weights carry Prior Labs' non-commercial licence. This package does not redistribute the base weights; the
 paper's finetuned weights are a modified TabPFN-3 model under the same licence (non-commercial only, outputs
@@ -423,10 +420,6 @@ included), not an official Prior Labs model. Built with PriorLabs-TabPFN."""),
 ]
 
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import cells_practice  # noqa: E402
-
-practice = cells_practice.cells(badge, SETUP_MD, SETUP_PY, SETUP_MD2, REPO)
 
 
 def tagged(cells, target):
@@ -502,11 +495,8 @@ def put(path, text):
 
 os.makedirs(os.path.join(ROOT, "notebooks", "scripts"), exist_ok=True)
 os.makedirs(os.path.join(ROOT, "vignettes"), exist_ok=True)
-for name, cells in (("tabpfn_sdm_basics", basics), ("tabpfn_sdm_enmtools", enm),
-                    ("tabpfn_sdm_in_practice", practice)):
+for name, cells in (("tabpfn_sdm_basics", basics), ("tabpfn_sdm_enmtools", enm)):
     put(os.path.join(ROOT, "notebooks", name + ".ipynb"), nbformat.writes(notebook(cells)) + "\n")
 put(os.path.join(ROOT, "vignettes", "tabpfn-enmtools.Rmd"),
     vignette(enm, "TabPFN species distribution models through ENMTools", ENM_RUN))
-put(os.path.join(ROOT, "vignettes", "tabpfn-in-practice.Rmd"),
-    vignette(practice, "Using TabPFN for species distribution models in practice", PRACTICE_RUN))
 print("ok")

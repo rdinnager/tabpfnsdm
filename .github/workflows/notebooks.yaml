@@ -28,7 +28,7 @@ jobs:
           mkdir -p "$out/notebooks/scripts" "$out/vignettes"
           python notebooks/build_notebooks.py "$out"
           status=0
-          for f in notebooks/*.ipynb vignettes/tabpfn-enmtools.Rmd vignettes/tabpfn-in-practice.Rmd; do
+          for f in notebooks/*.ipynb vignettes/*.Rmd; do
             if ! diff -q --strip-trailing-cr "$f" "$out/$f"; then
               echo "::error file=$f::differs from notebooks/build_notebooks.py; rebuild and commit"
               status=1
@@ -38,7 +38,7 @@ jobs:
             name=$(basename "$nb" .ipynb)
             jupytext --to "py:percent" "$nb" -o "$out/$name.py" --quiet
             # compare the cells only: the YAML header carries the jupytext version and pairing metadata
-            body() { tr -d '' < "$1" | awk 'h<2 { if ($0 == "# ---") h++; next } { print }'; }
+            body() { tr -d '\r' < "$1" | awk 'h<2 { if ($0 == "# ---") h++; next } { print }'; }
             if ! diff -q <(body "notebooks/scripts/$name.py") <(body "$out/$name.py"); then
               echo "::error file=notebooks/scripts/$name.py::jupytext pair is out of date"
               status=1
