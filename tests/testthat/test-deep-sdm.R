@@ -82,7 +82,8 @@ test_that("DeepSDM and MaskSDM train through the Python trainer, predict, score 
   skip_if(!nzchar(py) || !file.exists(py), "TABPFNSDM_TEST_PYTHON not set")
   root <- normalizePath(test_path("..", ".."), winslash = "/", mustWork = FALSE)
   skip_if(!file.exists(file.path(root, "python", "tabpfnsdm", "deep_sdm.py")), "source tree not available")
-  res <- callr::r(function(root, py) {
+  log <- withr::local_tempfile(fileext = ".log")
+  run <- function() callr::r(function(root, py) {
     Sys.setenv(RETICULATE_PYTHON = py, CUDA_VISIBLE_DEVICES = "")
     pkgload::load_all(root, quiet = TRUE, export_all = FALSE)
     sim <- simulate_sdm_corpus(n_species = 5, n_presence = 60, n_background = 300, n_sites = 150)
@@ -99,7 +100,16 @@ test_that("DeepSDM and MaskSDM train through the Python trainer, predict, score 
                        n_test = nrow(d$test_lab))
     }
     out
-  }, args = list(root = root, py = py))
+  }, args = list(root = root, py = py), stdout = log, stderr = "2>&1")
+  ## if the child process dies (a crash in Python or torch), show what it printed
+  res <- tryCatch(run(), error = function(e) {
+    out <- if (file.exists(log)) readLines(log, warn = FALSE) else character()
+    stop(conditionMessage(e), "
+Last output of the R process:
+", paste(utils::tail(out, 60), collapse = "
+"),
+         call. = FALSE)
+  })
   for (m in names(res)) {
     r <- res[[m]]
     expect_s3_class(r$fit, "deep_sdm_fit")

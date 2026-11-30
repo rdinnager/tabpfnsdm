@@ -22,6 +22,11 @@ on:
   schedule:
     - cron: '0 12 * * 1'   # Mondays, 12:00 UTC
   workflow_dispatch:
+    inputs:
+      filter:
+        description: 'Run only the test files matching this regular expression (empty: all)'
+        required: false
+        default: ''
 
 name: tabpfn-tests
 
@@ -92,5 +97,7 @@ jobs:
         run: R CMD INSTALL .
       - name: Tests, with the real TabPFN and the paper-results check
         if: steps.key.outputs.ok == 'true'
+        env:
+          TEST_FILTER: ${{ github.event.inputs.filter }}
         run: |
-          Rscript -e 'res <- testthat::test_local(".", reporter = testthat::ProgressReporter$new(show_praise = FALSE), stop_on_failure = TRUE)'
+          Rscript -e 'f <- Sys.getenv("TEST_FILTER"); res <- testthat::test_local(".", filter = if (nzchar(f)) f, reporter = testthat::ProgressReporter$new(show_praise = FALSE), stop_on_failure = TRUE)'
