@@ -142,7 +142,11 @@ class Periodic(nn.Module):
     def forward(self, x):                                   # x [B, n] -> [B, n, d]
         z = 2 * math.pi * self.w * x[..., None]
         z = torch.cat([torch.cos(z), torch.sin(z)], -1)     # [B, n, 2k]
-        return F.relu(torch.einsum("bnk,nkd->bnd", z, self.lw) + self.lb)
+        ## the per-feature linear map, written as a broadcast matmul rather than einsum("bnk,nkd->bnd"): inside an R
+        ## process on Linux (reticulate) whose R links the system OpenBLAS, torch's batched-matmul path behind
+        ## einsum/bmm segfaults, while this form does not (found on CI, 2026-11-30). The result is the same: identical
+        ## at the paper's size (d = 192), within 3e-6 at toy sizes.
+        return F.relu((z.unsqueeze(-2) @ self.lw).squeeze(-2) + self.lb)
 
 
 class TBlock(nn.Module):
