@@ -161,6 +161,15 @@ if IN_COLAB:
 # round(scores, 3)
 
 # %% [markdown]
+# > **The simulated data are deliberately easy, so do not read much into these scores.** The niche is a Gaussian
+# > on two predictors, a survey site is occupied with probability equal to the species' suitability, and the sampling
+# > bias in the presence records is close to a linear trend in one of the niche predictors, which shifts the niche a
+# > model learns without changing how steep it is. A presence-background model then learns almost exactly the scale
+# > the survey outcome follows, so calibration slopes near 1 are expected here. Across many simulated species they
+# > still vary from about 0.5 to 1.2, because 200 survey sites give a noisy estimate. On real data the slopes are
+# > usually well below 1 and the differences between models are larger.
+
+# %% [markdown]
 # The figure shows each model's predicted suitability at the survey sites against `bio1`, one of the two
 # predictors the simulated niche depends on. Filled points are sites where the survey found the species.
 

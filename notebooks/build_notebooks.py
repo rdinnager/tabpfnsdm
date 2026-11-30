@@ -172,6 +172,13 @@ preds <- data.frame(tabpfn = p_tabpfn, predict(cmp, test))
 scores <- sapply(preds, \(p) score_sdm(test$occ, p)$.estimate)
 rownames(scores) <- c("ROC-AUC", "PR-AUC", "calibration slope")
 round(scores, 3)"""),
+    ("md", r"""> **The simulated data are deliberately easy, so do not read much into these scores.** The niche is a Gaussian
+> on two predictors, a survey site is occupied with probability equal to the species' suitability, and the sampling
+> bias in the presence records is close to a linear trend in one of the niche predictors, which shifts the niche a
+> model learns without changing how steep it is. A presence-background model then learns almost exactly the scale
+> the survey outcome follows, so calibration slopes near 1 are expected here. Across many simulated species they
+> still vary from about 0.5 to 1.2, because 200 survey sites give a noisy estimate. On real data the slopes are
+> usually well below 1 and the differences between models are larger."""),
     ("md", r"""The figure shows each model's predicted suitability at the survey sites against `bio1`, one of the two
 predictors the simulated niche depends on. Filled points are sites where the survey found the species."""),
     ("r", r"""%%R -w 900 -h 320
