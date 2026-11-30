@@ -8,8 +8,8 @@ train <- as_sdm(sp$train)
 test <- as_sdm(sp$test)
 
 test_that("the model is registered with parsnip", {
-  expect_true("tabpfn_sdm" %in% parsnip::get_model_env()$models)
   spec <- tabpfn_sdm(n_estimators = 8)
+  expect_true("tabpfn_sdm" %in% parsnip::get_model_env()$models)
   expect_s3_class(spec, c("tabpfn_sdm", "model_spec"))
   expect_equal(spec$engine, "tabpfnsdm")
   expect_error(tabpfn_sdm(mode = "regression"), "classification")

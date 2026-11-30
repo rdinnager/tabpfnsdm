@@ -48,6 +48,7 @@
 #' }
 tabpfn_sdm <- function(mode = "classification", engine = "tabpfnsdm", n_estimators = NULL) {
   if (!identical(mode, "classification")) stop("`mode` must be \"classification\".", call. = FALSE)
+  .register_tabpfn_sdm()
   args <- list(n_estimators = rlang::enquo(n_estimators))
   parsnip::new_model_spec("tabpfn_sdm", args = args, eng_args = NULL, mode = mode,
                           user_specified_mode = !missing(mode), method = NULL, engine = engine,
@@ -133,14 +134,26 @@ tabpfn_sdm_predict_class <- function(object, new_data) {
   hit
 }
 
-#' Register the parsnip model (run from .onLoad)
+#' Register the parsnip model and the "tabpfnsdm" engine
+#'
+#' Registration is lazy (on the first call to [tabpfn_sdm()]) and additive, not done in `.onLoad`. The
+#' development branch of ENMTools registers a parsnip model with the same name, `tabpfn_sdm`, when it loads
+#' and fails if one already exists. Registering lazily lets the two packages load in either order; if
+#' ENMTools' model is already there, only this package's engine is added to it.
 #' @noRd
 .register_tabpfn_sdm <- function() {
-  if ("tabpfn_sdm" %in% parsnip::get_model_env()$models) return(invisible(FALSE))
   m <- "tabpfn_sdm"
   e <- "tabpfnsdm"
-  parsnip::set_new_model(m)
-  parsnip::set_model_mode(m, "classification")
+  env <- parsnip::get_model_env()
+  if (!m %in% env$models) {
+    parsnip::set_new_model(m)
+  }
+  modes <- env[[paste0(m, "_modes")]]
+  if (!"classification" %in% modes) parsnip::set_model_mode(m, "classification")
+  engines <- env[[m]]
+  if (!is.null(engines) && any(engines$engine == e & engines$mode == "classification")) {
+    return(invisible(FALSE))
+  }
   parsnip::set_model_engine(m, "classification", e)
   parsnip::set_dependency(m, e, pkg = "tabpfnsdm", mode = "classification")
   parsnip::set_model_arg(model = m, eng = e, parsnip = "n_estimators", original = "n_estimators",
@@ -164,5 +177,5 @@ tabpfn_sdm_predict_class <- function(object, new_data) {
 }
 
 .onLoad <- function(libname, pkgname) {
-  .register_tabpfn_sdm()
+  invisible(NULL)  # the parsnip model is registered lazily by tabpfn_sdm(); see .register_tabpfn_sdm()
 }
