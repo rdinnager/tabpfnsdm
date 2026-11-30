@@ -1,0 +1,55 @@
+# The tutorial notebooks, their jupytext scripts and the vignettes are generated from notebooks/build_notebooks.py.
+# This job rebuilds them and fails if the committed files differ from what the build script produces, and checks
+# that every notebook is valid nbformat. It does not execute the notebooks: they need the gated TabPFN-3 weights
+# and download data from GBIF and CHELSA.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+name: notebooks
+
+permissions: read-all
+
+jobs:
+  build-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install nbformat and jupytext
+        run: python -m pip install nbformat jupytext
+      - name: Rebuild into a temporary folder and compare
+        run: |
+          out=$(mktemp -d)
+          mkdir -p "$out/notebooks/scripts" "$out/vignettes"
+          python notebooks/build_notebooks.py "$out"
+          status=0
+          for f in notebooks/*.ipynb vignettes/tabpfn-enmtools.Rmd vignettes/tabpfn-in-practice.Rmd; do
+            if ! diff -q --strip-trailing-cr "$f" "$out/$f"; then
+              echo "::error file=$f::differs from notebooks/build_notebooks.py; rebuild and commit"
+              status=1
+            fi
+          done
+          for nb in notebooks/*.ipynb; do
+            name=$(basename "$nb" .ipynb)
+            jupytext --to "py:percent" "$nb" -o "$out/$name.py" --quiet
+            # compare the cells only: the YAML header carries the jupytext version and pairing metadata
+            body() { tr -d '' < "$1" | awk 'h<2 { if ($0 == "# ---") h++; next } { print }'; }
+            if ! diff -q <(body "notebooks/scripts/$name.py") <(body "$out/$name.py"); then
+              echo "::error file=notebooks/scripts/$name.py::jupytext pair is out of date"
+              status=1
+            fi
+          done
+          exit $status
+      - name: Validate notebooks
+        run: |
+          python - <<'PY'
+          import glob, nbformat
+          for f in sorted(glob.glob("notebooks/*.ipynb")):
+              nbformat.validate(nbformat.read(f, as_version=4))
+              print("valid", f)
+          PY

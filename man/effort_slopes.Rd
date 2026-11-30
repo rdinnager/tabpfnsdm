@@ -30,7 +30,8 @@ but on its own the slope also carries any real association between suitability a
 }
 \examples{
 set.seed(1)
-s <- data.frame(species = "a", model = rep(c("m1", "m2"), each = 50), effort = rep(rpois(50, 20), 2))
+s <- data.frame(species = "a", model = rep(c("m1", "m2"), each = 50),
+                effort = rep(rpois(50, 20), 2))
 s$p <- plogis(c(0.05, 0.01)[match(s$model, c("m1", "m2"))] * s$effort + rnorm(100, sd = 0.3))
 effort_slopes(s)   # label-free: m2 follows effort less
 }
